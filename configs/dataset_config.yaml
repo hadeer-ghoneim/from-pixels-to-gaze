@@ -1,0 +1,56 @@
+# Dataset configuration for COCO-FreeView.
+#
+# EVERY value below is a placeholder. Nothing here describes the real dataset.
+# Fill it in only AFTER inspecting the actual files and their documentation.
+# `null` means "unknown / not available"; the code never guesses a substitute.
+
+dataset:
+  # Directory that relative file paths are resolved against (null = current dir).
+  root_dir: null
+  # One entry per physical file. Aliases are arbitrary labels you choose and are
+  # used by `column_mapping` below. Entries whose `path` is null are skipped.
+  files:
+    - alias: fixations          # example alias, rename freely
+      path: null
+      role: fixations           # fixations | image_metadata | participant_metadata | other
+      format: null              # null = infer from extension (.csv .tsv .json .jsonl .parquet .feather .xlsx)
+      read_options: {}          # forwarded to the pandas reader; JSON also accepts record_path: "a.b"
+    - alias: image_metadata     # example alias, delete if unused
+      path: null
+      role: image_metadata
+      format: null
+      read_options: {}
+
+# Logical key -> where it lives. Logical keys are NOT assumed column names.
+# Accepted forms for each key:
+#   null                                  key unavailable
+#   "col_name"                            column name; file inferred if it exists in exactly one table
+#   {file: <alias>, column: <name>}       explicit
+#   [{file: a, column: x}, {file: b, column: y}]
+#                                         the same logical key in several tables (e.g. a join key);
+#                                         the FIRST entry is treated as primary.
+column_mapping:
+  image_id: null
+  participant_id: null
+  fixation_x: null
+  fixation_y: null
+  fixation_order: null      # optional
+  duration: null            # optional
+  image_width: null         # optional (needed for bounds checks in pixel units)
+  image_height: null        # optional
+
+# Coordinate conventions. Leave null until confirmed from documentation.
+# Nothing is ever transformed automatically; declared values only change how
+# validation interprets the data (and are reported in the output).
+coordinate_convention:
+  units: null               # pixel | normalized
+  index_base: null          # 0 | 1
+  origin: null              # top_left | bottom_left | center
+  pixel_reference: null     # pixel_center | continuous_edge (pixel units only; see docs/coordinate_validation.md)
+  xy_swapped: null          # true | false (true = fixation_x holds the vertical axis)
+  boundary_tolerance_px: 1.0
+  normalized_tolerance: 0.000001
+
+inspection:
+  max_listed_values: 20
+  max_examples: 10

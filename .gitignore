@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+build/
+dist/
+
+# Data, datasets and generated outputs
+/data/
+outputs/
+reports/
+*.mat
+*.parquet
+*.feather
+*.npz
+*.npy
+*.h5
+*.hdf5
+
+# Archives and large raw files
+*.zip
+*.7z
+*.tar
+*.gz
+
+# Jupyter and temporary files
+*.log
+*.tmp
+*.bak
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
