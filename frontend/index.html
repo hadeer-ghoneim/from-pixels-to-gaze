@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#006c66">
+  <meta name="description" content="From Pixels to Gaze — computational visual feature analysis and saliency exploration.">
+  <title>From Pixels to Gaze | Visual Perception Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="topline" aria-hidden="true"></div>
+  <header class="site-header">
+    <a class="identity" href="#top" aria-label="From Pixels to Gaze home">
+      <span class="identity-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="identity-copy">
+        <span class="eyebrow">🧠 COMPUTATIONAL VISION · RESEARCH TOOL</span>
+        <span class="brand-name">From Pixels <em>to</em> Gaze</span>
+      </span>
+    </a>
+    <div class="header-meta"><span class="live-dot"></span> 👁 VISUAL PERCEPTION &amp; ATTENTION <span class="header-spark">✦</span></div>
+  </header>
+
+  <main id="top">
+    <section class="intro" aria-labelledby="page-title">
+      <div class="intro-copy">
+        <p class="kicker">🔬 IMAGE ANALYSIS WORKSPACE</p>
+        <h1 id="page-title">Explore how the<br><span>visual world</span> stands out.</h1>
+        <p class="intro-text">Upload an image to inspect its visual features and explore the relationship between image structure, saliency, and gaze.</p>
+        <div class="process-line" aria-label="Three stages of visual processing">
+          <span><b>01</b> Encoding</span><i></i><span><b>02</b> Selection</span><i></i><span><b>03</b> Decoding</span>
+        </div>
+      </div>
+      <div class="visual-motif" aria-hidden="true">
+        <div class="motif-ring ring-one"></div><div class="motif-ring ring-two"></div><div class="motif-ring ring-three"></div>
+        <div class="motif-core"></div><span class="motif-label label-a">V1</span><span class="motif-label label-b">SALIENCY</span>
+        <span class="motif-cross cross-a"></span><span class="motif-cross cross-b"></span>
+      </div>
+    </section>
+
+    <section class="workspace-section" aria-labelledby="upload-title">
+      <div class="section-heading">
+        <div><p class="kicker">📤 01 / INPUT</p><h2 id="upload-title">Image workspace</h2></div>
+        <p class="section-note">Start with a PNG or JPEG image<br>Maximum file size: 10 MB</p>
+      </div>
+      <div class="upload-panel">
+        <label id="drop" class="drop" for="file">
+          <input id="file" type="file" accept=".png,.jpg,.jpeg,image/png,image/jpeg">
+          <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15.5v3A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="drop-title">📷 Drop your image here</span>
+          <span class="drop-subtitle">or <strong>browse files</strong> from your device</span>
+          <span class="file-types">PNG <b>·</b> JPG <b>·</b> JPEG</span>
+          <img id="preview" alt="Preview of the selected image" hidden>
+        </label>
+        <div class="upload-actions">
+          <p class="privacy-note"><span class="lock-icon">⌑</span> Image is processed by machine learning model research app.</p>
+          <button id="analyze" disabled><span>Analyze image</span><span class="button-arrow" aria-hidden="true">→</span></button>
+        </div>
+        <p id="status" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section class="results-section" aria-labelledby="features-title">
+      <div class="section-heading">
+        <div><p class="kicker">🧩 02 / FEATURE EXTRACTION</p><h2 id="features-title">Visual feature maps</h2></div>
+        <p class="section-note">Multiple image cues<br>examined independently</p>
+      </div>
+      <div id="features" class="grid"></div>
+    </section>
+
+    <section class="results-section" aria-labelledby="details-title">
+      <div class="section-heading">
+        <div><p class="kicker">🔬 03 / COMPONENT VISUALIZATION</p><h2 id="details-title">Detailed visual analysis</h2></div>
+        <p class="section-note">RGB channels · opponent colors<br>multi-scale spatial responses</p>
+      </div>
+      <div id="details" class="grid detail-grid"></div>
+    </section>
+
+    <section class="results-section saliency-section" aria-labelledby="saliency-title">
+      <div class="section-heading">
+        <div><p class="kicker">🎯 04 / VISUAL SELECTION</p><h2 id="saliency-title">Integrated predicted gaze fixations saliency map</h2></div>
+        <p class="section-note">A combined view of<br>visual conspicuity</p>
+      </div>
+      <div id="saliency" class="wide"></div>
+    </section>
+
+    <section id="virtualGazeSection" class="results-section virtual-gaze-section" hidden aria-labelledby="virtual-gaze-title">
+      <div class="section-heading">
+        <div><p class="kicker">👁 05 / SIMULATED ATTENTION</p><h2 id="virtual-gaze-title">Virtual gaze fixations &amp; predicted scanpath</h2></div>
+        <p class="section-note">Saliency-driven simulated points<br>not measured human gaze</p>
+      </div>
+      <div id="virtualGazeVisual" class="wide"></div>
+      <div id="virtualGazeStats" class="gaze-stats"></div>
+      <p class="gaze-disclaimer">Research note: these are simulated fixation candidates selected from the integrated saliency map using spatial inhibition. They are not recorded eye-tracking measurements or validated predictions of an individual observer.</p>
+    </section>
+
+    <section id="fixationSection" class="results-section" hidden aria-labelledby="fixation-title">
+      <div class="section-heading">
+        <div><p class="kicker">👀 05 / HUMAN DATA</p><h2 id="fixation-title">Human fixation map</h2></div>
+        <p class="section-note">Observed gaze behaviour<br>where matched data exists</p>
+      </div>
+      <div id="fixations" class="wide"></div>
+    </section>
+
+    <footer class="site-footer">
+      <div class="footer-brand"><span class="footer-dot"></span> ✦ FROM PIXELS TO GAZE</div>
+      <p>Visual encoding · Attentional selection · Perceptual decoding</p>
+      <div class="creator-block">
+        <div class="creator-heading"><span class="creator-icon">✧</span><span>Created by <strong>Hadeer Ghoneim</strong></span></div>
+        <div class="creator-links">
+          <a class="contact-link linkedin-link" href="https://www.linkedin.com/in/hadeer-ghoneim-1b314a1a1/" target="_blank" rel="noopener noreferrer" aria-label="Connect with Hadeer Ghoneim on LinkedIn"><svg class="contact-logo linkedin-logo" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="4" fill="#0A66C2"/><path fill="#fff" d="M6.1 9.1h2.5v8H6.1zm1.25-3.9a1.45 1.45 0 1 1 0 2.9 1.45 1.45 0 0 1 0-2.9M10.2 9.1h2.4v1.1h.03c.34-.64 1.16-1.32 2.39-1.32 2.55 0 3.02 1.68 3.02 3.86v4.36h-2.5v-3.87c0-.92-.02-2.1-1.28-2.1-1.28 0-1.48 1-1.48 2.03v3.94h-2.5z"/></svg> Connect on LinkedIn <span aria-hidden="true">↗</span></a>
+          <a class="contact-link email-link" href="mailto:hadeerghoneim123@gmail.com" aria-label="Email Hadeer Ghoneim"><svg class="contact-logo gmail-logo" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22 6.3v11.4c0 .72-.58 1.3-1.3 1.3h-2.4V9.1L12 13.8 5.7 9.1V19H3.3C2.58 19 2 18.42 2 17.7V6.3c0-.72.58-1.3 1.3-1.3h.5L12 11.2l8.2-6.2h.5c.72 0 1.3.58 1.3 1.3Z"/><path fill="#34A853" d="M2 6.3c0-.72.58-1.3 1.3-1.3h.5L5.7 6.6V19H3.3C2.58 19 2 18.42 2 17.7Z"/><path fill="#EA4335" d="M3.3 5h.5L12 11.2 20.2 5h.5c.72 0 1.3.58 1.3 1.3v.3L12 13.8 2 6.6v-.3C2 5.58 2.58 5 3.3 5Z"/><path fill="#FBBC04" d="M18.3 6.6 20.2 5h.5c.72 0 1.3.58 1.3 1.3v11.4c0 .72-.58 1.3-1.3 1.3h-2.4Z"/></svg> hadeerghoneim123@gmail.com</a>
+        </div>
+      </div>
+    </footer>
+  </main>
+  <script src="js/script.js"></script>
+</body>
+</html>

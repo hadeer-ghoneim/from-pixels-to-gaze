@@ -1,0 +1,25 @@
+from pydantic import BaseModel, Field
+
+
+class AnalyzeRequest(BaseModel):
+    analysis_id: str
+
+
+class AnalysisMetadata(BaseModel):
+    analysis_id: str
+    original_filename: str
+    stored_image: str
+    status: str  # uploaded | placeholder | completed | failed
+    is_placeholder: bool = False
+    message: str | None = None
+    model_version: str | None = None
+    feature_maps: dict[str, str | None]
+    additional_maps: dict[str, str] = Field(default_factory=dict)
+    saliency_map: str | None = None
+    virtual_gaze_map: str | None = None
+    virtual_fixations: list[dict] = Field(default_factory=list)
+    virtual_gaze_method: str | None = None
+    virtual_gaze_note: str | None = None
+    ground_truth_available: bool = False
+    fixation_map: str | None = None
+    created_at: str

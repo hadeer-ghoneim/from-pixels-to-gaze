@@ -1,0 +1,7 @@
+# Web backend only. Install on top of the root requirements.txt.
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+python-multipart>=0.0.9,<1
+Pillow>=10,<14
+# Needed only for tests/test_backend_api.py
+httpx>=0.27,<1
