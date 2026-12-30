@@ -1,10 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from pathlib import Path
 
 from ..schemas import AnalysisMetadata, AnalyzeRequest
 from ..services.feature_service import extract_feature_maps, extract_detailed_visualizations
 from ..services.saliency_service import predict_saliency
 from ..services.virtual_gaze_service import create_virtual_gaze
+from ..services.preprocessing_service import prepare_research_input
+from ..services.ground_truth_service import create_ground_truth_overlay
 from ..services.storage_service import LocalStorage, get_storage
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -23,16 +26,21 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
     folder = storage.folder(record["analysis_id"])
     image = folder / record["stored_image"]
     try:
-        feature_maps = extract_feature_maps(image, folder)
-        saliency, version = predict_saliency(image, folder)
+        research_image = prepare_research_input(image, folder)
+        feature_maps = extract_feature_maps(research_image, folder)
+        saliency, version = predict_saliency(research_image, folder)
         virtual_gaze = create_virtual_gaze(
-            image, folder, folder / "integrated_saliency_raw.npy", count=8
+            research_image, folder, folder / "integrated_saliency_raw.npy", count=8
         )
-        additional_maps = extract_detailed_visualizations(image, folder)
+        additional_maps = extract_detailed_visualizations(research_image, folder)
+        human_fixation_overlay = create_ground_truth_overlay(
+            image, record["original_filename"], folder,
+            project_root=Path(__file__).resolve().parents[3],
+        )
         record.update(
             status="completed",
             is_placeholder=False,
-            message="Image analyzed with the integrated equal-weight feature model.",
+            message="Image was aspect-preservingly letterboxed to 1680x1050, then analyzed with the research equal-weight feature pipeline.",
             feature_maps=feature_maps,
             additional_maps=additional_maps,
             saliency_map=saliency,
@@ -40,9 +48,10 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
             virtual_fixations=virtual_gaze["virtual_fixations"],
             virtual_gaze_method=virtual_gaze["virtual_gaze_method"],
             virtual_gaze_note=virtual_gaze["virtual_gaze_note"],
+            virtual_duration_method=virtual_gaze["virtual_duration_method"],
             model_version=version,
-            ground_truth_available=False,
-            fixation_map=None,
+            ground_truth_available=human_fixation_overlay is not None,
+            fixation_map=human_fixation_overlay,
         )
     except Exception as exc:
         record.update(

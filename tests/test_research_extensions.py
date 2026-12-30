@@ -12,7 +12,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.gaze_analysis.visualization import plot_feature_fixation_comparison
-from src.gaze_analysis.fixation_models import build_fixation_control_samples, grouped_model_comparison
+from src.gaze_analysis.fixation_models import build_fixation_control_samples
 from src.image_features.feature_config import FeatureConfig, PreprocessingConfig
 from src.image_features.feature_extraction_pipeline import run_extraction
 from src.image_features.feature_maps import FeatureStore
@@ -55,28 +55,6 @@ def test_fixation_control_sampler_matches_image_and_eccentricity(tmp_path):
     assert (samples.groupby("source_row").size()==3).all()
     assert samples.groupby("source_row")["image_id"].nunique().eq(1).all()
     assert np.all(np.abs(samples["center_dist_norm"] - samples.groupby("source_row")["center_dist_norm"].transform("first")) <= 5/np.hypot(16,12)+1e-6)
-
-
-def test_grouped_models_hold_out_images_and_return_cluster_ci():
-    rng=np.random.default_rng(10)
-    rows=[]
-    for image in range(8):
-        for participant in range(3):
-            for j in range(8):
-                label=j%2
-                feature=float(label+rng.normal(0,.25))
-                rows.append({"image_id":f"im{image}","participant":participant,"label":label,
-                             "x_norm":rng.random(),"y_norm":rng.random(),"center_dist_norm":rng.random(),
-                             "local_feature":feature})
-    summary,folds=grouped_model_comparison(pd.DataFrame(rows),["local_feature"],n_splits=4,
-                                           n_bootstrap=40,random_state=3)
-    assert set(summary["model"])=={"spatial_baseline","image_features","combined"}
-    assert (folds["n_test_images"]>=1).all()
-    import json
-    for row in folds.itertuples():
-        assert not (set(json.loads(row.train_image_ids)) & set(json.loads(row.test_image_ids)))
-    assert summary["roc_auc_ci_low"].notna().all()
-
 
 
 

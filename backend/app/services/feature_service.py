@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.image_features.feature_config import FeatureConfig, PreprocessingConfig
+from src.image_features.feature_config import FeatureConfig
 from src.image_features.feature_extraction_pipeline import canonical_families, process_image
 from src.image_features.gabor_features import GaborBank
 
@@ -35,9 +35,8 @@ FEATURE_FAMILIES = {
 def extract_feature_maps(image_path: Path, output_dir: Path) -> dict[str, str | None]:
     """Extract real feature arrays and save PNG previews for all eight families.
 
-    Uploads can have arbitrary dimensions, so the research preprocessing size
-    check is disabled for this interactive path. The source research algorithms,
-    family definitions and default feature parameters remain unchanged.
+    The analysis route first letterboxes uploads to the research geometry
+    (1680x1050), so pixel-scale filter parameters match the dataset pipeline.
     """
     from src.image_features.feature_maps import FeatureStore
     from src.image_features.saliency_model import build_family_maps
@@ -46,7 +45,7 @@ def extract_feature_maps(image_path: Path, output_dir: Path) -> dict[str, str | 
     output_dir = Path(output_dir)
     feature_dir = output_dir / "research_features"
     image_name = Path(image_path).name
-    config = FeatureConfig(preprocessing=PreprocessingConfig(expected_size=None))
+    config = FeatureConfig()
     families = canonical_families(RESEARCH_FAMILIES)
     bank = GaborBank(config.gabor, config.preprocessing.boundary, cache_kernel_ffts=False)
 
@@ -99,8 +98,7 @@ def extract_detailed_visualizations(image_path: Path, output_dir: Path) -> dict[
     output_dir = Path(output_dir)
     feature_dir = output_dir / "research_features"
     image_name = Path(image_path).name
-    store = FeatureStore(feature_dir, config=FeatureConfig(
-        preprocessing=PreprocessingConfig(expected_size=None)))
+    store = FeatureStore(feature_dir, config=FeatureConfig())
     maps = store.load_maps(image_name)
     saved: dict[str, str] = {}
 

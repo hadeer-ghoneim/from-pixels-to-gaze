@@ -1,12 +1,14 @@
 # Changelog
 
-## Scope correction
-- Removed temporal/time-window and fixation-duration analysis.
+## Final research-design alignment
+- Research question now covers spatial fixation selection, sequential scanpath organization, and temporal fixation duration.
+- Removed learned fixation classifiers and learned feature weights from the final prediction/evaluation pipeline.
+- Retained equal-weight integration of the eight image-feature families.
+- Virtual scanpaths now rank saliency local maxima with non-maximum suppression (NMS).
+- Virtual dwell times are estimated from image-only saliency, prominence, local complexity, high spatial-frequency energy, and peak isolation; human `T` values are used only as evaluation ground truth.
+- Notebook 06 now uses direct paired fixation-versus-matched-control feature-response statistics and adds per-participant side-by-side human/virtual scanpath visualizations.
 - Removed visual-angle conversion and foveal/peripheral interpretations.
-- Retained/restored ordinal scanpath summaries and visualizations using fixation order only.
-- Retained/restored consecutive-fixation displacement and direction summaries in image pixels.
-- Retained/restored exploratory spatial revisit/IOR-related analysis without time criteria; outputs are not interpreted as proof of IOR.
-- Retained the eight image-feature families, family-level integration, and saliency-model work.
+- Gabor defaults remain unchanged pending the documented controlled sensitivity decision.
 
 ## Runtime bug fixes merged from external review
 - Fixed color-family integration for the stored `color_contrast` array: its sigma axis is split into independent 2-D maps before aggregation.

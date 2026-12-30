@@ -44,22 +44,24 @@ function render(result) {
   $("details").replaceChildren(...details);
   const virtualAvailable = Boolean(result?.virtual_gaze_map && result?.virtual_fixations?.length);
   $("virtualGazeSection").hidden = !virtualAvailable;
-  $("virtualGazeVisual").replaceChildren(...(virtualAvailable ? [card("Virtual gaze fixations & predicted scanpath", url(result.virtual_gaze_map), empty)] : []));
+  $("virtualGazeVisual").replaceChildren(...(virtualAvailable ? [card("Feature-driven ranked virtual scanpath", url(result.virtual_gaze_map), empty)] : []));
   const stats = $("virtualGazeStats");
   stats.replaceChildren();
   if (virtualAvailable) {
     const heading = document.createElement("h3");
-    heading.textContent = `${result.virtual_fixations.length} simulated fixations`;
+    heading.textContent = `${result.virtual_fixations.length} ranked virtual fixations`;
     stats.append(heading);
     const table = document.createElement("div");
     table.className = "gaze-points";
     for (const point of result.virtual_fixations) {
       const item = document.createElement("div");
       item.className = "gaze-point";
-      item.textContent = `#${point.index}  ·  x: ${point.x}, y: ${point.y}  ·  ${point.simulated_duration_ms} ms`;
+      item.textContent = `#${point.index}  ·  x: ${point.x}, y: ${point.y}  ·  estimated ${point.estimated_duration_ms} ms  ·  dwell score ${point.dwell_score}`;
       table.append(item);
     }
     stats.append(table);
+    const note = $("virtualGazeNote");
+    if (note) note.textContent = result.virtual_gaze_note || "Feature-driven virtual path; estimated durations are not measured human durations.";
   }
   const truth = Boolean(result?.ground_truth_available && result.fixation_map);
   $("fixationSection").hidden = !truth;

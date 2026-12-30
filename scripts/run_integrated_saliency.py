@@ -82,7 +82,7 @@ def main() -> None:
         scores, summary = evaluate_grouped_models(
             store, fixations, available, config=config, output_dir=output / "evaluation"
         )
-        print("\nImage-level model summary:")
+        print("\nFixed image-only saliency evaluation summary:")
         print(summary.to_string(index=False))
     print(f"\nCompleted {len(available)} images. Outputs: {output}")
 

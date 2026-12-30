@@ -1,5 +1,5 @@
 """
-Evaluate saliency-driven virtual scanpaths against COCO-FreeView human data.
+Evaluate feature-driven ranked virtual scanpaths against COCO-FreeView human data.
 
 Run from the project root:
   python scripts/evaluate_virtual_scanpaths.py
@@ -7,12 +7,10 @@ Run from the project root:
 Inputs:
   data/raw/fixations/COCOFreeView_fixations_trainval.json
   outputs/integrated_saliency_pilot_v2/maps/<image_id>/saliency_maps.npz
+  outputs/image_features/ (optional local feature maps for dwell-time estimates)
 
-Outputs are written separately to:
-  outputs/virtual_gaze_evaluation_pilot_v2/
-
-Only TRAIN records are used to estimate virtual fixation-count and duration
-distributions. VALID records are used only for independent evaluation.
+Virtual paths and dwell-time estimates are computed from image features only.
+Human fixation records are loaded separately for evaluation.
 """
 
 from __future__ import annotations
@@ -30,18 +28,20 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.gaze_analysis.fixation_processing import load_records
+from scipy.ndimage import zoom
 from src.gaze_analysis.virtual_gaze_generation import (
-    generate_virtual_scanpath,
+    generate_feature_driven_scanpath,
     load_integrated_saliency_map,
-    sample_durations_within_window,
 )
+from src.image_features.feature_config import FeatureConfig
+from src.image_features.feature_maps import FeatureStore
 
 FIXATION_FILE = PROJECT_ROOT / "data/raw/fixations/COCOFreeView_fixations_trainval.json"
 MAP_ROOT = PROJECT_ROOT / "outputs/integrated_saliency_pilot_v2/maps"
 OUTPUT_ROOT = PROJECT_ROOT / "outputs/virtual_gaze_evaluation_pilot_v2"
 
 MAP_KEY = "integrated_equal_weight"
-PRESENTATION_WINDOW_MS = 5000.0
+FEATURE_DIR = PROJECT_ROOT / "outputs/image_features"
 RANDOM_SEED = 20261230
 CONDITION = "freeview"
 
@@ -178,6 +178,34 @@ def read_human_trials(records: list[dict], selected_ids: set[str]) -> list[dict]
     return trials
 
 
+def load_duration_feature_fields(store: FeatureStore, image_id: str, target_shape: tuple[int, int]) -> dict[str, np.ndarray]:
+    """Load optional image-only feature fields for the dwell-time heuristic."""
+    try:
+        maps = store.load_maps(image_id)
+    except (FileNotFoundError, KeyError, ValueError):
+        return {}
+    aliases = {
+        "local_contrast": "local_contrast",
+        "grad_magnitude": "grad_magnitude",
+        "gabor_frequency_energy": "gabor_frequency_energy",
+        "local_fft_band_fraction": "local_fft_band_fraction",
+        "local_fft_band_rms": "local_fft_band_rms",
+    }
+    result: dict[str, np.ndarray] = {}
+    for output_name, key in aliases.items():
+        fmap = maps.get(key)
+        if fmap is None:
+            continue
+        values = np.asarray(fmap.to_full_resolution(), dtype=np.float32)
+        if values.ndim > 2:
+            values = np.nanmean(values.reshape((-1, *values.shape[-2:])), axis=0)
+        if values.shape != target_shape:
+            factors = (target_shape[0] / values.shape[0], target_shape[1] / values.shape[1])
+            values = zoom(values, factors, order=1)[:target_shape[0], :target_shape[1]]
+        result[output_name] = values
+    return result
+
+
 def main() -> None:
     if not FIXATION_FILE.is_file():
         raise FileNotFoundError(f"Fixation file not found: {FIXATION_FILE}")
@@ -197,16 +225,8 @@ def main() -> None:
     if not human_trials:
         raise RuntimeError("No valid freeview human trials matched the saliency-map IDs.")
 
-    # Training-only empirical distributions; validation records are excluded.
-    train_trials = [t for t in human_trials if t["split"] == "train"]
-    if not train_trials:
-        raise RuntimeError("No TRAIN trials found for fitting duration/count distributions.")
-
-    all_train_durations = np.concatenate([t["durations"] for t in train_trials])
-    all_train_counts = np.asarray([t["length"] for t in train_trials], dtype=int)
-
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
-    rng_master = np.random.default_rng(RANDOM_SEED)
+    feature_store = FeatureStore(FEATURE_DIR, config=FeatureConfig())
 
     virtual_by_id: dict[str, dict] = {}
     generation_rows = []
@@ -217,35 +237,16 @@ def main() -> None:
             str(map_path), key=MAP_KEY
         )
 
-        # Leave-one-image-out pools for TRAIN images; VALID uses all TRAIN only.
-        image_split_values = {t["split"] for t in human_trials if t["image_id"] == image_id}
-        image_split = sorted(image_split_values)[0] if image_split_values else "unknown"
-
-        if image_split == "train":
-            fitting_trials = [t for t in train_trials if t["image_id"] != image_id]
-        else:
-            fitting_trials = train_trials
-
-        if not fitting_trials:
-            fitting_trials = train_trials
-
-        duration_pool = np.concatenate([t["durations"] for t in fitting_trials])
-        count_pool = np.asarray([t["length"] for t in fitting_trials], dtype=int)
-
-        rng = np.random.default_rng(int(rng_master.integers(0, 2**32 - 1)))
-        sampled_count = int(rng.choice(count_pool))
-        durations = sample_durations_within_window(
-            duration_pool,
-            n_fixations=sampled_count,
-            window_ms=PRESENTATION_WINDOW_MS,
-            rng=rng,
-        )
-
-        virtual_path = generate_virtual_scanpath(
+        image_trials = [t for t in human_trials if t["image_id"] == image_id]
+        split_values = sorted({t["split"] for t in image_trials})
+        image_split = split_values[0] if split_values else "unknown"
+        feature_fields = load_duration_feature_fields(feature_store, image_id, saliency.shape)
+        virtual_path = generate_feature_driven_scanpath(
             saliency_map=saliency,
             image_width=image_width,
             image_height=image_height,
-            durations_ms=durations,
+            count=8,
+            feature_maps=feature_fields,
         )
 
         virtual_by_id[image_id] = {
@@ -254,9 +255,10 @@ def main() -> None:
             "height": image_height,
             "split": image_split,
             "map_path": str(map_path.relative_to(PROJECT_ROOT)),
+            "duration_feature_fields": sorted(feature_fields),
         }
 
-        total_duration = float(sum(p["duration_ms"] for p in virtual_path))
+        total_duration = float(sum(p["estimated_duration_ms"] for p in virtual_path))
         generation_rows.append(
             {
                 "image_id": image_id,
@@ -264,10 +266,21 @@ def main() -> None:
                 "map_path": str(map_path.relative_to(PROJECT_ROOT)),
                 "map_shape": f"{saliency.shape[0]}x{saliency.shape[1]}",
                 "virtual_fixations": len(virtual_path),
-                "virtual_total_fixation_duration_ms": total_duration,
-                "presentation_window_ms": PRESENTATION_WINDOW_MS,
+                "virtual_total_estimated_duration_ms": total_duration,
+                "duration_method": "feature-driven relative dwell-time heuristic (not fitted to human T)",
+                "duration_feature_fields": ";".join(sorted(feature_fields)),
             }
         )
+
+    (OUTPUT_ROOT / "virtual_scanpaths.json").write_text(
+        json.dumps(
+            {image_id: {"width": item["width"], "height": item["height"], "split": item["split"],
+                        "duration_feature_fields": item["duration_feature_fields"], "fixations": item["path"]}
+             for image_id, item in virtual_by_id.items()},
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     trial_rows = []
     for human in human_trials:
@@ -275,7 +288,7 @@ def main() -> None:
         virtual = virtual_by_id[image_id]
         vpath = virtual["path"]
         vxy = np.asarray([[p["x"], p["y"]] for p in vpath], dtype=float)
-        vdur = np.asarray([p["duration_ms"] for p in vpath], dtype=float)
+        vdur = np.asarray([p["estimated_duration_ms"] for p in vpath], dtype=float)
 
         metrics = spatial_metrics(
             vxy, human["xy"], virtual["width"], virtual["height"]
@@ -286,7 +299,7 @@ def main() -> None:
                 "participant": human["participant"],
                 "split": human["split"],
                 "human_total_fixation_duration_ms": float(human["durations"].sum()),
-                "virtual_total_fixation_duration_ms": float(vdur.sum()),
+                "virtual_total_estimated_duration_ms": float(vdur.sum()),
                 "total_duration_abs_error_ms": float(abs(vdur.sum() - human["durations"].sum())),
                 "duration_wasserstein_ms": wasserstein_1d(vdur, human["durations"]),
                 "human_fixation_duration_median_ms": float(np.median(human["durations"])),
@@ -348,18 +361,28 @@ def main() -> None:
         "map_root": str(MAP_ROOT.relative_to(PROJECT_ROOT)),
         "map_key": MAP_KEY,
         "output_root": str(OUTPUT_ROOT.relative_to(PROJECT_ROOT)),
-        "presentation_window_ms": PRESENTATION_WINDOW_MS,
         "random_seed": RANDOM_SEED,
         "matched_map_images": len(selected_ids),
         "valid_human_trials": len(human_trials),
         "train_human_trials": sum(t["split"] == "train" for t in human_trials),
         "valid_human_trials_split": sum(t["split"] == "valid" for t in human_trials),
         "human_human_pairs": len(hh_df),
-        "duration_and_count_distributions_fitted_from": "TRAIN records only",
-        "train_generation_uses_leave_one_image_out_pool": True,
+        "virtual_scanpath_method": "equal-weight saliency local-maximum ranking with non-maximum suppression",
+        "virtual_duration_method": "fixed feature-driven relative dwell-time heuristic; no human fixation labels used",
+        "duration_bounds_ms": [180.0, 500.0],
+        "duration_feature_sources": {
+            "local_complexity": "local_contrast and gradient magnitude maps; zero contribution when unavailable",
+            "spatial_frequency_energy": "shortest-wavelength Gabor energy and high-band local FFT; zero contribution when unavailable",
+        },
+        "duration_components_and_weights": {
+            "saliency_strength": 0.30, "peak_prominence": 0.25,
+            "local_feature_complexity": 0.20, "spatial_frequency_energy": 0.15,
+            "peak_isolation": 0.10,
+        },
         "temporal_interpretation": (
-            "T is used as the per-fixation duration field supplied in the source records; "
-            "the script does not force human or virtual fixation-duration sums to equal 5000 ms."
+            "Human T values are observed per-fixation durations in milliseconds and are used only "
+            "as independent evaluation ground truth. Virtual durations are image-feature-derived "
+            "heuristic estimates; they are not measured human durations or validated predictions."
         ),
     }
     with open(OUTPUT_ROOT / "run_metadata.json", "w", encoding="utf-8") as f:
@@ -370,6 +393,7 @@ def main() -> None:
     print(f"Human freeview trials: {len(human_trials)}")
     print(f"Train trials: {metadata['train_human_trials']}")
     print(f"Validation trials: {metadata['valid_human_trials_split']}")
+    print("Virtual duration estimates are derived from image features, not sampled from human data.")
     print(f"Human-human pairs: {len(hh_df)}")
     print(f"Output directory: {OUTPUT_ROOT}")
     print("\nGenerated files:")
@@ -378,6 +402,7 @@ def main() -> None:
         "human_vs_human_baseline.csv",
         "virtual_scanpath_generation_summary.csv",
         "image_level_summary.csv",
+        "virtual_scanpaths.json",
         "run_metadata.json",
     ]:
         print(f" - {name}")

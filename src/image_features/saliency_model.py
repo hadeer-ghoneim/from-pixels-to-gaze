@@ -21,11 +21,8 @@ from typing import Mapping, Sequence
 import numpy as np
 import pandas as pd
 from scipy.ndimage import gaussian_filter
-from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import GroupKFold
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 from .family_integration import FamilyMapResult, build_family_map
 from .feature_maps import FeatureMap, FeatureStore
@@ -40,11 +37,8 @@ SPATIAL_FAMILIES = (
 class EvaluationConfig:
     target_stride: int = 16
     density_sigma_cells: float = 1.5
-    negatives_per_positive: int = 5
-    max_positive_cells_per_image: int = 500
     n_splits: int = 5
     random_seed: int = 42
-    logistic_c: float = 1.0
     bootstrap_samples: int = 1000
 
 
@@ -301,45 +295,10 @@ def _design_for_image(
     return features, columns, template
 
 
-def _sample_training_pixels(
-    image_id: str,
-    family_maps: Mapping[str, FamilyMapResult],
-    fixations: pd.DataFrame,
-    families: Sequence[str],
-    config: EvaluationConfig,
-    rng: np.random.Generator,
-    include_spatial: bool,
-) -> tuple[np.ndarray, np.ndarray]:
-    x, _, template = _design_for_image(family_maps, families, include_spatial)
-    density = _fixation_density(fixations, image_id, template, 0)
-    positive = np.flatnonzero(density.ravel() > 0)
-    if positive.size == 0:
-        return np.empty((0, x.shape[1])), np.empty(0, dtype=int)
-    if positive.size > config.max_positive_cells_per_image:
-        positive = rng.choice(
-            positive, config.max_positive_cells_per_image, replace=False
-        )
-    candidates = np.setdiff1d(
-        np.arange(x.shape[0]), positive, assume_unique=False
-    )
-    n_neg = min(
-        candidates.size, max(1, positive.size * config.negatives_per_positive)
-    )
-    negative = rng.choice(candidates, n_neg, replace=False)
-    indices = np.concatenate([positive, negative])
-    labels = np.concatenate([
-        np.ones(positive.size, dtype=int),
-        np.zeros(negative.size, dtype=int),
-    ])
-    finite = np.isfinite(x[indices]).all(axis=1)
-    return x[indices][finite], labels[finite]
-
-
-
 def _paired_bootstrap_comparisons(
     scores: pd.DataFrame,
     *,
-    baseline_model: str = "spatial_only",
+    baseline_model: str = "center_bias_only",
     models: Sequence[str] | None = None,
     metrics: Sequence[str] = ("nss", "auc", "cc", "information_gain"),
     n_bootstrap: int = 1000,
@@ -436,11 +395,11 @@ def evaluate_grouped_models(
     families: Sequence[str] = SPATIAL_FAMILIES,
     output_dir: str | Path | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Image-grouped CV for spatial baseline, each family, equal map, and learned models.
+    """Evaluate fixed, image-only maps; never fit gaze-dependent feature weights.
 
-    Model weights are fitted using training images only. Metrics are calculated per
-    test image; bootstrap resampling uses paired image-level scores, never fixation
-    events as independent resampling units.
+    Predictions are constructed from the image alone: a center prior, each
+    individual family map, equal-weight integration, or an equal-weight family
+    ablation. Human fixations are used only to score the resulting maps.
     """
     names = list(dict.fromkeys(str(n) for n in image_names))
     if len(names) < 2:
@@ -449,173 +408,80 @@ def evaluate_grouped_models(
     fixations = group_fixations_by_image(fixations)
     n_splits = min(config.n_splits, len(names))
     splitter = GroupKFold(n_splits=n_splits)
-    rng = np.random.default_rng(config.random_seed)
+    fold_by_image: dict[str, int] = {}
+    for fold, (_, test_idx) in enumerate(
+        splitter.split(np.zeros(len(names)), groups=np.asarray(names)), start=1
+    ):
+        for idx in test_idx:
+            fold_by_image[names[int(idx)]] = fold
 
     cache: dict[str, dict[str, FamilyMapResult]] = {}
     for name in names:
         cache[name] = build_family_maps(
             store, name, target_stride=config.target_stride, families=families
         )
-    available = [
-        f for f in families if all(f in cache[n] for n in names)
-    ]
+    available = [family for family in families if all(family in cache[n] for n in names)]
     if not available:
-        raise ValueError(
-            "No spatial feature family is available for every evaluation image"
-        )
-    cache = {
-        name: {family: cache[name][family] for family in available}
-        for name in names
-    }
+        raise ValueError("No spatial feature family is available for every evaluation image")
 
     records: list[dict] = []
-    fold_records: list[dict] = []
-    splits = list(
-        splitter.split(np.zeros(len(names)), groups=np.asarray(names))
-    )
+    for image_id in names:
+        family_maps = {family: cache[image_id][family] for family in available}
+        integrated = build_equal_weight_saliency_map(family_maps)
+        template = integrated
+        density = _fixation_density(fixations, image_id, template, config.density_sigma_cells)
+        positive = _fixation_density(fixations, image_id, template, 0) > 0
+        fixation_indices = _fixation_cell_indices(fixations, image_id, template)
 
-    for fold, (train_idx, test_idx) in enumerate(splits, start=1):
-        train_names = [names[i] for i in train_idx]
-        test_names = [names[i] for i in test_idx]
-        model_specs: dict[str, tuple[list[str], bool]] = {
-            "spatial_only": ([], True)
-        }
+        # Fixed Gaussian center prior: reference baseline, not a fitted predictor.
+        rows, cols = np.indices(template.data.shape)
+        cx = (template.image_width / max(template.stride, 1)) / 2.0
+        cy = (template.image_height / max(template.stride, 1)) / 2.0
+        sigma = max(1.0, min(template.data.shape) * 0.25)
+        center_prior = np.exp(-((cols - cx) ** 2 + (rows - cy) ** 2) / (2.0 * sigma ** 2))
+        prediction_maps: dict[str, np.ndarray] = {"center_bias_only": center_prior}
         for family in available:
-            model_specs[f"family_only__{family}"] = ([family], False)
-        model_specs["integrated_equal_weight"] = (available, False)
-        model_specs["learned_features_only"] = (available, False)
-        model_specs["learned_features_plus_spatial"] = (available, True)
+            prediction_maps[f"family_only__{family}"] = family_maps[family].primary.data
+        prediction_maps["integrated_equal_weight"] = integrated.data
         for omitted in available:
-            kept = [f for f in available if f != omitted]
+            kept = {name: result for name, result in family_maps.items() if name != omitted}
             if kept:
-                model_specs[f"ablation_without__{omitted}"] = (kept, False)
+                prediction_maps[f"ablation_without__{omitted}"] = build_equal_weight_saliency_map(kept).data
 
-        fitted: dict[str, object] = {}
-        for model_name, (model_families, spatial) in model_specs.items():
-            if model_name == "integrated_equal_weight":
-                continue
-            train_x, train_y = [], []
-            for image_id in train_names:
-                xx, yy = _sample_training_pixels(
-                    image_id, cache[image_id], fixations, model_families,
-                    config, rng, spatial,
-                )
-                if len(yy):
-                    train_x.append(xx)
-                    train_y.append(yy)
-            if not train_y:
-                continue
-            estimator = make_pipeline(
-                StandardScaler(),
-                LogisticRegression(
-                    C=config.logistic_c,
-                    max_iter=1000,
-                    class_weight="balanced",
-                    random_state=config.random_seed,
-                ),
-            )
-            estimator.fit(np.vstack(train_x), np.concatenate(train_y))
-            fitted[model_name] = estimator
-
-        for image_id in test_names:
-            fmapset = cache[image_id]
-            first = next(iter(fmapset.values())).primary
-            density = _fixation_density(
-                fixations, image_id, first, config.density_sigma_cells
-            )
-            positive = _fixation_density(fixations, image_id, first, 0) > 0
-            fixation_indices = _fixation_cell_indices(fixations, image_id, first)
-
-            equal_map = build_equal_weight_saliency_map(fmapset)
+        for model_name, prediction in prediction_maps.items():
             records.append({
-                "fold": fold,
-                "image_id": image_id,
-                "model": "integrated_equal_weight",
-                **_metrics(
-                    equal_map.data, density, positive, fixation_indices
-                ),
+                "fold": fold_by_image[image_id], "image_id": image_id, "model": model_name,
+                **_metrics(prediction, density, positive, fixation_indices),
             })
 
-            for model_name, estimator in fitted.items():
-                model_families, spatial = model_specs[model_name]
-                xx, _, template = _design_for_image(
-                    fmapset, model_families, spatial
-                )
-                finite = np.isfinite(xx).all(axis=1)
-                prediction = np.full(xx.shape[0], np.nan, dtype=float)
-                prediction[finite] = estimator.predict_proba(xx[finite])[:, 1]
-                prediction = prediction.reshape(template.data.shape)
-                records.append({
-                    "fold": fold,
-                    "image_id": image_id,
-                    "model": model_name,
-                    **_metrics(
-                        prediction, density, positive, fixation_indices
-                    ),
-                })
-
-        fold_records.append({
-            "fold": fold,
-            "n_train_images": len(train_names),
-            "n_test_images": len(test_names),
-            "train_images": train_names,
-            "test_images": test_names,
-        })
-
     scores = pd.DataFrame(records)
-    if not scores.empty:
-        metric_names = ("nss", "auc", "cc", "information_gain")
-        summary_rows = []
-        boot_rng = np.random.default_rng(config.random_seed + 1)
-        for model_name, group in scores.groupby("model"):
-            row = {
-                "model": model_name,
-                "n_images": int(group.image_id.nunique()),
-            }
-            for metric in metric_names:
-                values = group[metric].dropna().to_numpy(dtype=float)
-                row[metric] = float(values.mean()) if values.size else np.nan
-                row[f"{metric}_sd"] = (
-                    float(values.std(ddof=1)) if values.size > 1 else np.nan
-                )
-                if values.size and config.bootstrap_samples > 0:
-                    draws = boot_rng.choice(
-                        values,
-                        size=(config.bootstrap_samples, values.size),
-                        replace=True,
-                    ).mean(axis=1)
-                    low, high = np.percentile(draws, [2.5, 97.5])
-                    row[f"{metric}_ci95_low"] = float(low)
-                    row[f"{metric}_ci95_high"] = float(high)
-                else:
-                    row[f"{metric}_ci95_low"] = np.nan
-                    row[f"{metric}_ci95_high"] = np.nan
-            summary_rows.append(row)
-        summary = pd.DataFrame(summary_rows)
-    else:
-        summary = pd.DataFrame()
-
+    metric_names = ("nss", "auc", "cc", "information_gain")
+    summary_rows = []
+    boot_rng = np.random.default_rng(config.random_seed + 1)
+    for model_name, group in scores.groupby("model"):
+        row = {"model": model_name, "n_images": int(group.image_id.nunique())}
+        for metric in metric_names:
+            values = group[metric].dropna().to_numpy(dtype=float)
+            row[metric] = float(values.mean()) if values.size else np.nan
+            row[f"{metric}_sd"] = float(values.std(ddof=1)) if values.size > 1 else np.nan
+            if values.size and config.bootstrap_samples > 0:
+                draws = boot_rng.choice(values, size=(config.bootstrap_samples, values.size), replace=True).mean(axis=1)
+                low, high = np.percentile(draws, [2.5, 97.5])
+                row[f"{metric}_ci95_low"] = float(low)
+                row[f"{metric}_ci95_high"] = float(high)
+            else:
+                row[f"{metric}_ci95_low"] = row[f"{metric}_ci95_high"] = np.nan
+        summary_rows.append(row)
+    summary = pd.DataFrame(summary_rows)
     paired = _paired_bootstrap_comparisons(
-        scores,
-        baseline_model="spatial_only",
-        n_bootstrap=config.bootstrap_samples,
+        scores, baseline_model="center_bias_only", n_bootstrap=config.bootstrap_samples,
         seed=config.random_seed + 2,
     )
-
-
-    ablation_models = sorted(
-        name for name in scores["model"].unique()
-        if name.startswith("ablation_without__")
-    )
-
+    ablation_models = sorted(name for name in scores.model.unique() if name.startswith("ablation_without__"))
     paired_ablations = _paired_bootstrap_comparisons(
-        scores,
-        baseline_model="learned_features_plus_spatial",
-        models=ablation_models,
-        n_bootstrap=config.bootstrap_samples,
-        seed=config.random_seed + 3,
+        scores, baseline_model="integrated_equal_weight", models=ablation_models,
+        n_bootstrap=config.bootstrap_samples, seed=config.random_seed + 3,
     )
-
 
     if output_dir is not None:
         out = Path(output_dir)
@@ -623,23 +489,19 @@ def evaluate_grouped_models(
         scores.to_csv(out / "image_level_scores.csv", index=False)
         summary.to_csv(out / "model_summary.csv", index=False)
         paired.to_csv(out / "paired_model_comparisons.csv", index=False)
-        paired_ablations.to_csv(
-            out / "paired_ablation_comparisons.csv",
-            index=False,
-        )
-        pd.DataFrame(fold_records).to_json(
-            out / "cv_folds.json", orient="records", indent=2
-        )
+        paired_ablations.to_csv(out / "paired_ablation_comparisons.csv", index=False)
+        pd.DataFrame([
+            {"fold": fold, "test_images": [n for n in names if fold_by_image[n] == fold]}
+            for fold in sorted(set(fold_by_image.values()))
+        ]).to_json(out / "cv_folds.json", orient="records", indent=2)
         config_payload = asdict(config)
+        config_payload["prediction_method"] = "image-only fixed feature maps; equal-weight integration; no learned fixation weights"
         config_payload["metric_definitions"] = {
             "nss": "event-based NSS; mean standardized saliency sampled at every fixation event per image",
             "auc": "cell-based AUC; occupied grid cells are positives and other valid cells are negatives",
             "cc": "correlation between saliency prediction and normalized fixation density",
             "information_gain": "bits per fixation relative to a uniform spatial baseline",
-            "bootstrap": "paired image-level model-minus-spatial_only differences",
+            "bootstrap": "image-level score bootstrap; human fixations are evaluation ground truth only",
         }
-        (out / "evaluation_config.json").write_text(
-            json.dumps(config_payload, indent=2), encoding="utf-8"
-        )
-
+        (out / "evaluation_config.json").write_text(json.dumps(config_payload, indent=2), encoding="utf-8")
     return scores, summary

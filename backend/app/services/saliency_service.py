@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from src.image_features.feature_config import FeatureConfig, PreprocessingConfig
+from src.image_features.feature_config import FeatureConfig
 from src.image_features.feature_maps import FeatureStore
 from src.image_features.saliency_model import build_equal_weight_saliency_map, build_family_maps
 
@@ -18,7 +18,7 @@ def predict_saliency(image_path: Path, output_dir: Path) -> tuple[str, str]:
     """
     from .visualization_service import save_feature_preview
 
-    config = FeatureConfig(preprocessing=PreprocessingConfig(expected_size=None))
+    config = FeatureConfig()
     feature_dir = Path(output_dir) / "research_features"
     image_name = Path(image_path).name
     store = FeatureStore(feature_dir, config=config)

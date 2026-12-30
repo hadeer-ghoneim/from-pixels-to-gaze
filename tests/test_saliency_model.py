@@ -102,8 +102,8 @@ def test_grouped_evaluation_runs_with_image_level_splits(monkeypatch):
     assert not scores.empty
     assert set(scores.image_id).issubset({f"im{i}.jpg" for i in range(6)})
     assert "integrated_equal_weight" in set(summary.model)
-    assert "spatial_only" in set(summary.model)
-    assert "learned_features_plus_spatial" in set(summary.model)
+    assert "center_bias_only" in set(summary.model)
+    assert not any("learned" in str(name).lower() for name in summary.model)
 
 
 def test_grouped_fixation_lookup_matches_dataframe_scan():

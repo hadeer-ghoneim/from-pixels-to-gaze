@@ -89,12 +89,12 @@
 
     <section id="virtualGazeSection" class="results-section virtual-gaze-section" hidden aria-labelledby="virtual-gaze-title">
       <div class="section-heading">
-        <div><p class="kicker">👁 05 / SIMULATED ATTENTION</p><h2 id="virtual-gaze-title">Virtual gaze fixations &amp; predicted scanpath</h2></div>
-        <p class="section-note">Saliency-driven simulated points<br>not measured human gaze</p>
+        <div><p class="kicker">👁 05 / FEATURE-DRIVEN VIRTUAL GAZE</p><h2 id="virtual-gaze-title">Feature-driven ranked virtual scanpath</h2></div>
+        <p class="section-note">Image-feature-ranked points<br>not measured human gaze</p>
       </div>
       <div id="virtualGazeVisual" class="wide"></div>
       <div id="virtualGazeStats" class="gaze-stats"></div>
-      <p class="gaze-disclaimer">Research note: these are simulated fixation candidates selected from the integrated saliency map using spatial inhibition. They are not recorded eye-tracking measurements or validated predictions of an individual observer.</p>
+      <p id="virtualGazeNote" class="gaze-disclaimer">Research note: points are ranked local maxima from the equal-weight saliency map using non-maximum suppression. Durations are image-feature-derived heuristic estimates, not measured or validated human fixation durations.</p>
     </section>
 
     <section id="fixationSection" class="results-section" hidden aria-labelledby="fixation-title">

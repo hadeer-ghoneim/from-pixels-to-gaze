@@ -26,14 +26,19 @@ the evaluated images:
 - Local spatial-frequency energy
 
 Each family map is normalized by the family-integration pipeline. The equal-weight
-map gives each available family one vote at each valid cell. Learned models estimate
-feature weights using training images only.
+map gives each available family one vote at each valid cell. The final research and
+website pipeline does not fit a fixation classifier or learn feature weights from
+human gaze labels. Human fixations are reserved for independent evaluation. The
+website aspect-preservingly resizes and letterboxes uploads to 1680×1050 before
+feature extraction, matching the research image geometry and pixel-scale filters.
 
 ## Evaluation design
 
-Cross-validation is grouped by image. A test image is not used to fit model weights
-within that fold. Metrics are computed separately for each held-out image, and
-image-level scores are the units used for summary and bootstrap resampling.
+Evaluation maps are fixed image-only outputs: center-bias reference, individual family
+maps, equal-weight integration, and equal-weight family ablations. Image-grouped folds
+organize held-out reporting, but no model weights are fitted. Metrics are computed per
+image against independent human fixation ground truth; image-level scores are the
+units used for summary and bootstrap resampling.
 
 ### Metrics
 
@@ -52,17 +57,14 @@ image-level scores are the units used for summary and bootstrap resampling.
 
 ### Confidence intervals and model comparisons
 
-The existing model-specific confidence intervals resample image-level scores.
-The additional `paired_model_comparisons.csv` reports model-minus-`spatial_only`
-differences for each metric. For each comparison, both models are evaluated on the
-same intersection of held-out images, and image IDs are resampled jointly (paired
-image bootstrap). The intervals describe variation across the sampled images; they
-do not include model refitting or participant-level resampling.
+The confidence intervals resample image-level scores. The additional
+`paired_model_comparisons.csv` reports fixed-map-minus-center-bias differences for
+each metric. The intervals describe variation across sampled images; they do not
+include participant-level resampling.
 
-The spatial baseline in this implementation uses `x_norm`, `y_norm`, and
-`center_dist_norm`. Notebook 6 uses a different spatial feature set, including
-quadratic position terms. Therefore, the baseline results from the two analyses
-should not be treated as numerically interchangeable.
+The spatial reference is a fixed Gaussian center prior. Notebook 6 uses
+eccentricity-matched controls and paired feature-response differences; its estimates
+answer a related but distinct question and are not numerically interchangeable.
 
 ## Outputs
 
@@ -70,7 +72,7 @@ The evaluation output directory contains:
 
 - `image_level_scores.csv`: one row per model and held-out image.
 - `model_summary.csv`: per-model means, standard deviations, and image-bootstrap CIs.
-- `paired_model_comparisons.csv`: paired image-bootstrap model-minus-spatial-baseline
+- `paired_model_comparisons.csv`: paired image-bootstrap fixed-map-minus-center-bias
   differences and 95% intervals.
 - `cv_folds.json`: train/test image membership for each fold.
 - `evaluation_config.json`: evaluation settings and metric definitions.
@@ -79,8 +81,8 @@ The evaluation output directory contains:
 
 ## Interpretation limits
 
-The evaluation is predictive and observational. It does not show that a feature
-family causes fixation or that the model reproduces the full biological V1 circuit.
+The evaluation is observational. It does not show that a feature family causes
+fixation or that the model reproduces the full biological V1 circuit.
 The cell-based AUC depends on the selected grid resolution and the definition of
 occupied cells. The matched fixation/control analysis in Notebook 6 answers a
 related but distinct question and uses its own matching and weighting procedure.

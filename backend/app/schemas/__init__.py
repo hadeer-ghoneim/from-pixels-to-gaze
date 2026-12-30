@@ -20,6 +20,7 @@ class AnalysisMetadata(BaseModel):
     virtual_fixations: list[dict] = Field(default_factory=list)
     virtual_gaze_method: str | None = None
     virtual_gaze_note: str | None = None
+    virtual_duration_method: str | None = None
     ground_truth_available: bool = False
     fixation_map: str | None = None
     created_at: str
