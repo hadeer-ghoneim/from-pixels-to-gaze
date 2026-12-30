@@ -1,74 +1,89 @@
-# Integrated computational saliency model
+# Integrated V1-Inspired Saliency Model
 
-## Scope
+## Purpose and scope
 
-The model asks whether local image-feature representations relate to human
-fixation locations during free viewing, and whether they add explanatory or
-predictive value beyond spatial-position biases. It does not identify neural
-causation or reproduce the full V1 circuit.
+This is a computational image-feature model inspired by selected ideas from early
+visual processing. It is **not** a biological simulation of V1 and does not establish
+biological causation.
 
-## Feature-family maps
+The model combines spatial feature families extracted in Part 3 and evaluates their
+relationship with human fixation locations in COCO-FreeView. Global FFT descriptors
+remain available in Part 3 but are excluded from spatial saliency maps because they
+do not provide a spatially localized map.
 
-Eight spatial families are retained separately: luminance deviation, local
-contrast, Gabor energy, gradient magnitude, color opponency, center-surround,
-orientation contrast, and local FFT. Channels are robustly normalized within
-their family and averaged with equal channel contribution. Signed luminance and
-RG/BY opponent signals are split into positive and negative maps before
-normalization. Invalid samples remain NaN and are excluded from local means.
-Global FFT descriptors are not spatial maps and are not included in the
-pixel-wise integration.
+## Spatial feature families
 
-## Integrated map
+The model can use the following families when they are available consistently across
+the evaluated images:
 
-The equal-weight map is the pixel-wise mean of the available normalized family
-maps on a common grid. It is an interpretable, non-fitted reference model. The
-family maps are also evaluated independently. The target grid is configurable
-(8 or 16 pixel stride); feature maps are aligned by image-coordinate sampling,
-not by resizing arrays based only on shape.
+- Luminance
+- Local contrast
+- Gabor energy
+- Gradient magnitude
+- Color opponency / color contrast
+- Center-surround responses
+- Orientation contrast
+- Local spatial-frequency energy
 
-## Data-driven models and controls
+Each family map is normalized by the family-integration pipeline. The equal-weight
+map gives each available family one vote at each valid cell. Learned models estimate
+feature weights using training images only.
 
-For each image-grouped CV fold, a logistic model is trained using only training
-images. Training samples consist of occupied fixation cells and randomly sampled
-non-fixated cells from those same images. Models include:
+## Evaluation design
 
-- spatial-only: normalized x, y, and center distance;
-- each feature family alone;
-- equal-weight integrated saliency map;
-- learned feature-only model;
-- learned feature-plus-spatial model;
-- leave-one-family-out ablations.
+Cross-validation is grouped by image. A test image is not used to fit model weights
+within that fold. Metrics are computed separately for each held-out image, and
+image-level scores are the units used for summary and bootstrap resampling.
 
-No image appears in both training and test sets within a fold. Results are
-aggregated at image level, not by treating individual fixations as independent
-subjects. AUC uses fixation-occupied grid cells as positives; NSS uses the
-same occupied cells; CC and information gain use a smoothed, normalized
-fixation-density target. Metrics and smoothing settings are provisional until
-verified against the final analysis protocol.
+### Metrics
+
+- **NSS (event-based):** standardize the valid saliency values within an image, sample
+  the standardized map at every fixation event, and average those sampled values.
+  If multiple fixation events fall in the same grid cell, that cell contributes
+  repeatedly. The final analysis still aggregates one NSS score per image.
+- **AUC (cell-based):** treat fixation-occupied grid cells as positives and other
+  valid grid cells as negatives. This is a grid-cell discrimination measure. It is
+  **not** the matched fixation-versus-control ROC-AUC used in Notebook 6.
+- **CC:** correlation between the predicted saliency map and the normalized,
+  Gaussian-smoothed fixation-density map.
+- **Information gain:** information gain in bits per fixation relative to a uniform
+  spatial baseline, calculated from the predicted spatial distribution and fixation
+  density.
+
+### Confidence intervals and model comparisons
+
+The existing model-specific confidence intervals resample image-level scores.
+The additional `paired_model_comparisons.csv` reports model-minus-`spatial_only`
+differences for each metric. For each comparison, both models are evaluated on the
+same intersection of held-out images, and image IDs are resampled jointly (paired
+image bootstrap). The intervals describe variation across the sampled images; they
+do not include model refitting or participant-level resampling.
+
+The spatial baseline in this implementation uses `x_norm`, `y_norm`, and
+`center_dist_norm`. Notebook 6 uses a different spatial feature set, including
+quadratic position terms. Therefore, the baseline results from the two analyses
+should not be treated as numerically interchangeable.
 
 ## Outputs
 
-`outputs/integrated_saliency/maps/<image-stem>/saliency_maps.npz` contains each
-family map, each component map, and the equal-weight integrated map.
-`metadata.json` records the family-map construction settings. The evaluation
-folder contains image-level scores, model summaries (including image-level
-bootstrap confidence intervals), fold membership, and the evaluation
-configuration. Each family and integrated map also receives a PNG preview.
+The evaluation output directory contains:
 
-## Known limitations / required debugging
+- `image_level_scores.csv`: one row per model and held-out image.
+- `model_summary.csv`: per-model means, standard deviations, and image-bootstrap CIs.
+- `paired_model_comparisons.csv`: paired image-bootstrap model-minus-spatial-baseline
+  differences and 95% intervals.
+- `cv_folds.json`: train/test image membership for each fold.
+- `evaluation_config.json`: evaluation settings and metric definitions.
+- `maps/`: numeric saliency maps, family maps, previews, and per-image metadata
+  (written by the runner).
 
-- The source archive does not contain the dataset, extracted feature arrays, or
-  image manifest; no real-data scores are claimed here.
-- The initial logistic training sampler uses occupied grid cells rather than
-  individual fixation events, to avoid allowing dense fixation clusters to
-  dominate the training set. Alternative sampling strategies should be tested.
-- Random non-fixated cells are a computational contrast set, not a claim that
-  observers never looked at those locations.
-- Equal-weight integration is a transparent baseline, not an empirically
-  optimal combination.
-- The data-driven model's negative sampling, class balance, regularization,
-  density smoothing, grid stride, and metrics require sensitivity analysis.
-- Bootstrap confidence intervals should resample images (and, where feasible,
-  participant-image clusters), not individual fixation rows.
-- Global FFT descriptors should be reported descriptively or tested in a
-  separate image-level analysis; they cannot be directly overlaid as saliency.
+## Interpretation limits
+
+The evaluation is predictive and observational. It does not show that a feature
+family causes fixation or that the model reproduces the full biological V1 circuit.
+The cell-based AUC depends on the selected grid resolution and the definition of
+occupied cells. The matched fixation/control analysis in Notebook 6 answers a
+related but distinct question and uses its own matching and weighting procedure.
+
+Pilot results based on a small image subset are exploratory only. Scientific claims
+require the planned held-out evaluation on an adequately sized image set.

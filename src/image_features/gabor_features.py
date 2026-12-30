@@ -24,9 +24,13 @@ Conventions
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 import numpy as np
+from scipy import fft as sp_fft
 
 from .feature_config import GaborConfig
+from .feature_maps import FeatureMap
 from .image_preprocessing import block_mean
 
 
@@ -111,7 +115,7 @@ class GaborBank:
         buffer = np.zeros(padded_shape, dtype=np.complex128)
         buffer[:size, :size] = kernel
         buffer = np.roll(buffer, (-radius, -radius), axis=(0, 1))  # center at index 0
-        return np.fft.fft2(buffer)
+        return sp_fft.fft2(buffer, workers=-1)
 
     def _spectra_for(self, padded_shape: tuple[int, int]) -> np.ndarray | None:
         if not self.cache_kernel_ffts:
@@ -125,6 +129,27 @@ class GaborBank:
             self._spectra = {padded_shape: stack}  # keep only the latest shape
         return self._spectra[padded_shape]
 
+    def _amplitudes(self, lum: np.ndarray) -> Iterator[tuple[int, int, np.ndarray]]:
+        """Yield (orientation, frequency, full-resolution amplitude), one filter at a time."""
+        lum = np.asarray(lum, dtype=np.float64)
+        if lum.ndim != 2 or min(lum.shape) < 2:
+            raise ValueError("Image must be 2-D and at least 2 x 2 pixels")
+        h, w = lum.shape
+        r = self.max_radius
+        ph, pw = next_fast_len(h + 2 * r), next_fast_len(w + 2 * r)
+        padded = np.pad(lum, ((r, ph - h - r), (r, pw - w - r)), mode=self.boundary)
+        spectrum = sp_fft.fft2(padded, workers=-1)
+        spectra = self._spectra_for((ph, pw))
+        n_o, n_f = self.shape
+        for o in range(n_o):
+            for f in range(n_f):
+                kernel_spectrum = (
+                    spectra[o, f] if spectra is not None
+                    else self._kernel_spectrum(o, f, (ph, pw))
+                )
+                response = sp_fft.ifft2(spectrum * kernel_spectrum, workers=-1)
+                yield o, f, np.abs(response[r:r + h, r:r + w]).astype(np.float32)
+
     def energy_maps(self, lum: np.ndarray, stride: int = 1) -> tuple[np.ndarray, np.ndarray]:
         """Return (energy, global_mean).
 
@@ -132,31 +157,29 @@ class GaborBank:
         by `stride`. global_mean: (n_orientations, n_frequencies) mean full-
         resolution energy.
         """
-        lum = np.asarray(lum, dtype=np.float64)
-        h, w = lum.shape
-        if min(h, w) < 2:
-            raise ValueError("Image must be at least 2 x 2 pixels")
-        r = self.max_radius
-        ph, pw = next_fast_len(h + 2 * r), next_fast_len(w + 2 * r)
-        padded = np.pad(lum, ((r, ph - h - r), (r, pw - w - r)), mode=self.boundary)
-        spectrum = np.fft.fft2(padded)
-        spectra = self._spectra_for((ph, pw))
-
-        n_o, n_f = self.shape
-        grid = block_mean(np.zeros((h, w), dtype=np.float32), stride).shape
-        energy = np.empty((n_o, n_f) + grid, dtype=np.float32)
-        global_mean = np.empty((n_o, n_f), dtype=np.float64)
-        for o in range(n_o):
-            for f in range(n_f):
-                kernel_spectrum = (
-                    spectra[o, f] if spectra is not None
-                    else self._kernel_spectrum(o, f, (ph, pw))
-                )
-                response = np.fft.ifft2(spectrum * kernel_spectrum)
-                amplitude = np.abs(response[r:r + h, r:r + w]).astype(np.float32)
-                global_mean[o, f] = amplitude.mean(dtype=np.float64)
-                energy[o, f] = block_mean(amplitude, stride)
+        grid = block_mean(np.zeros(np.shape(lum), dtype=np.float32), stride).shape
+        energy = np.empty(self.shape + grid, dtype=np.float32)
+        global_mean = np.empty(self.shape, dtype=np.float64)
+        for o, f, amplitude in self._amplitudes(lum):
+            global_mean[o, f] = amplitude.mean(dtype=np.float64)
+            energy[o, f] = block_mean(amplitude, stride)
         return energy, global_mean
+
+    def sample_energy(self, lum: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """Energy at image coordinates from the full-resolution responses.
+
+        Returns (n_orientations, n_frequencies, n_points). No map is stored, so
+        there is no stride error. Coordinates outside the image give NaN.
+        """
+        x = np.asarray(x, dtype=np.float64).ravel()
+        y = np.asarray(y, dtype=np.float64).ravel()
+        if x.shape != y.shape:
+            raise ValueError("x and y must have the same length")
+        h, w = np.shape(lum)
+        values = np.empty(self.shape + (x.size,), dtype=np.float32)
+        for o, f, amplitude in self._amplitudes(lum):
+            values[o, f] = FeatureMap("gabor", amplitude, w, h, 1).sample(x, y)
+        return values
 
 
 def orientation_energy(energy: np.ndarray) -> np.ndarray:

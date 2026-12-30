@@ -1,10 +1,16 @@
 import numpy as np
+import pandas as pd
 
 from src.image_features.feature_maps import FeatureMap
 from src.image_features.family_integration import FamilyMapResult
 from src.image_features.saliency_model import (
-    build_equal_weight_saliency_map, _design_for_image, _metrics,
-    _fixation_density, group_fixations_by_image,
+    build_equal_weight_saliency_map,
+    _design_for_image,
+    _metrics,
+    _fixation_density,
+    _fixation_cell_indices,
+    _paired_bootstrap_comparisons,
+    group_fixations_by_image,
 )
 
 
@@ -40,13 +46,37 @@ def test_metrics_returns_expected_keys():
     pred = np.array([[0, 1], [0, 1]], dtype=float)
     density = np.array([[0.1, 0.4], [0.1, 0.4]], dtype=float)
     positive = np.array([[False, True], [False, True]])
-    result = _metrics(pred, density, positive)
+    result = _metrics(pred, density, positive, np.array([1, 3]))
     assert set(result) == {"nss", "auc", "cc", "information_gain"}
     assert result["auc"] == 1.0
 
 
+def test_nss_counts_repeated_fixation_events():
+    pred = np.array([[0.0, 1.0], [2.0, 3.0]])
+    density = np.array([[0.5, 0.0], [0.0, 0.5]])
+    positive = density > 0
+
+    # Two fixation events land in cell 0; one lands in cell 3.
+    repeated = _metrics(pred, density, positive, np.array([0, 0, 3]))
+    unique_cells = _metrics(pred, density, positive, np.array([0, 3]))
+    assert repeated["nss"] != unique_cells["nss"]
+    assert repeated["nss"] < unique_cells["nss"]
+
+
+def test_fixation_cell_indices_preserve_repeated_events():
+    fixations = pd.DataFrame({
+        "image_id": ["a.jpg", "a.jpg", "a.jpg"],
+        "x": [1.0, 2.0, 7.0],
+        "y": [1.0, 2.0, 7.0],
+    })
+    template = FeatureMap(
+        "template", np.zeros((2, 2), dtype=np.float32), 8, 8, 4
+    )
+    indices = _fixation_cell_indices(fixations, "a.jpg", template)
+    np.testing.assert_array_equal(indices, [0, 0, 3])
+
+
 def test_grouped_evaluation_runs_with_image_level_splits(monkeypatch):
-    import pandas as pd
     import src.image_features.saliency_model as sm
 
     def fake_build_family_maps(store, image_name, target_stride, families):
@@ -64,7 +94,9 @@ def test_grouped_evaluation_runs_with_image_level_splits(monkeypatch):
     fixations = pd.DataFrame(rows)
     scores, summary = sm.evaluate_grouped_models(
         object(), fixations, [f"im{i}.jpg" for i in range(6)],
-        config=sm.EvaluationConfig(n_splits=3, density_sigma_cells=0.5),
+        config=sm.EvaluationConfig(
+            n_splits=3, density_sigma_cells=0.5, bootstrap_samples=50
+        ),
         families=("gabor",),
     )
     assert not scores.empty
@@ -75,17 +107,39 @@ def test_grouped_evaluation_runs_with_image_level_splits(monkeypatch):
 
 
 def test_grouped_fixation_lookup_matches_dataframe_scan():
-    import pandas as pd
-
     fixations = pd.DataFrame({
         "image_id": ["a.jpg", "a.jpg", "b.jpg", "b.jpg", "b.jpg"],
         "x": [1.0, 6.0, 2.0, 2.5, 7.0],
         "y": [1.0, 6.0, 3.0, 3.5, 7.0],
     })
-    template = FeatureMap("template", np.zeros((2, 2), dtype=np.float32), 8, 8, 4)
+    template = FeatureMap(
+        "template", np.zeros((2, 2), dtype=np.float32), 8, 8, 4
+    )
     grouped = group_fixations_by_image(fixations)
     for image_id in ("a.jpg", "b.jpg", "missing.jpg"):
         np.testing.assert_array_equal(
             _fixation_density(fixations, image_id, template, 0.5),
             _fixation_density(grouped, image_id, template, 0.5),
         )
+
+
+def test_paired_bootstrap_uses_same_images_for_model_difference():
+    scores = pd.DataFrame([
+        {"image_id": "a", "model": "spatial_only", "nss": 0.1},
+        {"image_id": "b", "model": "spatial_only", "nss": 0.2},
+        {"image_id": "c", "model": "spatial_only", "nss": 0.3},
+        {"image_id": "a", "model": "features", "nss": 0.3},
+        {"image_id": "b", "model": "features", "nss": 0.4},
+        {"image_id": "c", "model": "features", "nss": 0.5},
+    ])
+    result = _paired_bootstrap_comparisons(
+        scores, baseline_model="spatial_only", metrics=("nss",),
+        n_bootstrap=200, seed=7,
+    )
+    row = result.iloc[0]
+    assert row["model"] == "features"
+    assert row["baseline"] == "spatial_only"
+    assert row["n_images"] == 3
+    np.testing.assert_allclose(row["difference"], 0.2)
+    np.testing.assert_allclose(row["ci95_low"], 0.2)
+    np.testing.assert_allclose(row["ci95_high"], 0.2)
