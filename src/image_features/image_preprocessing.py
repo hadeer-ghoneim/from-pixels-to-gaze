@@ -18,13 +18,19 @@ from .image_loader import load_image
 
 @dataclass(frozen=True)
 class PreparedImage:
-    """Luminance image (float32, [0, 1], shape (H, W)) at the original size."""
+    """Luminance image (float32, [0, 1], shape (H, W)) at the original size.
+
+    `rgb` (optional) is the original sRGB-encoded image, float32 in [0, 1] with shape
+    (H, W, 3), kept so that color features are never derived from the grayscale
+    conversion. Gray source images are repeated across the three channels.
+    """
 
     luminance: np.ndarray
     width: int
     height: int
     source_mode: str
     path: Path
+    rgb: np.ndarray | None = None
 
 
 def srgb_to_linear(values: np.ndarray) -> np.ndarray:
@@ -53,11 +59,26 @@ def to_luminance(
     return np.clip(lum, 0.0, 1.0).astype(np.float32)
 
 
-def prepare_luminance(path: str | Path, config: PreprocessingConfig) -> PreparedImage:
-    """Load an image and return its luminance map at the original size."""
+def prepare_image(
+    path: str | Path, config: PreprocessingConfig, keep_rgb: bool = True
+) -> PreparedImage:
+    """Load an image once; return its luminance and (optionally) the original RGB.
+
+    The luminance is computed exactly as in `prepare_luminance`. RGB is the
+    decoded image before any conversion; gray images are repeated over 3 channels.
+    """
     loaded = load_image(path, config.expected_size)
     lum = to_luminance(loaded.pixels, config.luminance_weights, config.linearize_srgb)
-    return PreparedImage(lum, loaded.width, loaded.height, loaded.source_mode, loaded.path)
+    rgb = None
+    if keep_rgb:
+        pixels = loaded.pixels
+        rgb = pixels if pixels.ndim == 3 else np.repeat(pixels[:, :, None], 3, axis=2)
+    return PreparedImage(lum, loaded.width, loaded.height, loaded.source_mode, loaded.path, rgb)
+
+
+def prepare_luminance(path: str | Path, config: PreprocessingConfig) -> PreparedImage:
+    """Load an image and return its luminance map at the original size."""
+    return prepare_image(path, config, keep_rgb=False)
 
 
 def _check_mode(mode: str) -> None:

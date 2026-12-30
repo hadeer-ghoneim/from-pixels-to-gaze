@@ -62,11 +62,39 @@ FAMILY_ARRAYS: dict[str, dict[str, tuple[str, ...]]] = {
         ),
     },
 }
+FAMILY_ARRAYS["color"] = {
+    "maps": ("color_rg", "color_by", "color_chroma", "color_contrast_rg",
+             "color_contrast_by", "color_contrast"),
+    "scalars": ("global_mean_rg", "global_std_rg", "global_mean_by", "global_std_by",
+                "global_mean_chroma", "global_mean_color_contrast", "achromatic_fraction",
+                "sigmas", "is_gray", "space"),
+}
+FAMILY_ARRAYS["orientation_contrast"] = {
+    "maps": ("oc_l1", "oc_angle_diff_deg", "oc_coherence_center", "oc_coherence_surround",
+             "oc_energy_contrast"),
+    "scalars": ("scales_px", "per_wavelength", "global_mean_l1", "valid_fraction"),
+}
+FAMILY_ARRAYS["center_surround"] = {
+    "maps": ("dog_signed", "dog_abs", "cs_contrast_center", "cs_contrast_surround"),
+    "scalars": ("scales_px", "global_mean_dog_abs"),
+}
+FAMILY_ARRAYS["local_fft"] = {
+    "maps": ("local_fft_band_rms", "local_fft_total_rms", "local_fft_inside_fraction"),
+    "scalars": ("window_sizes", "hop_px", "band_edges", "band_bin_counts", "band_valid",
+                "global_mean_band_rms"),
+}
+# Families whose maps legitimately contain NaN (invalid locations or bands, never zeros).
+NAN_ALLOWED_FAMILIES = frozenset({"orientation_contrast", "local_fft"})
+LOG_RATIO_EPS = 1e-4  # luminance units, for cs_contrast_log_ratio
 META_KEYS = ("schema_version", "family", "config_hash", "image_height", "image_width", "stride")
 DERIVED_GABOR = ("gabor_orientation_energy", "gabor_frequency_energy", "gabor_aggregate_energy")
+DERIVED_CS = ("cs_contrast_diff", "cs_contrast_log_ratio")
+DERIVED_LOCAL_FFT = ("local_fft_band_fraction",)
 MAP_TO_FAMILY = {
     **{m: fam for fam, spec in FAMILY_ARRAYS.items() for m in spec["maps"]},
     **{m: "gabor" for m in DERIVED_GABOR},
+    **{m: "center_surround" for m in DERIVED_CS},
+    **{m: "local_fft" for m in DERIVED_LOCAL_FFT},
     "grad_orientation": "gradients",
 }
 _READ_ERRORS = (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error)
@@ -74,6 +102,10 @@ _READ_ERRORS = (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zli
 
 class StaleFeatureError(RuntimeError):
     """A stored file was produced with different parameters than requested."""
+
+
+class DependencyError(RuntimeError):
+    """A derived family cannot be computed because a source family is missing or stale."""
 
 
 def _axis_interp(coords: np.ndarray, centers: np.ndarray):
@@ -145,11 +177,13 @@ class FeatureMap:
                 rc, cc = self.cell_centers()
                 iy0, iy1, ty = _axis_interp(ys, rc)
                 ix0, ix1, tx = _axis_interp(xs, cc)
-                v00 = d[..., iy0, ix0].astype(np.float64)
-                v01 = d[..., iy0, ix1].astype(np.float64)
-                v10 = d[..., iy1, ix0].astype(np.float64)
-                v11 = d[..., iy1, ix1].astype(np.float64)
-                values = (v00 * (1 - tx) + v01 * tx) * (1 - ty) + (v10 * (1 - tx) + v11 * tx) * ty
+                values = 0.0
+                for iy, wy in ((iy0, 1 - ty), (iy1, ty)):
+                    for ix, wx in ((ix0, 1 - tx), (ix1, tx)):
+                        weight = wy * wx
+                        corner = d[..., iy, ix].astype(np.float64)
+                        # zero-weight corners never contribute, even if NaN
+                        values = values + np.where(weight > 0, weight * corner, 0.0)
             out[..., inside] = values
         return out.reshape(lead + shape)
 
@@ -184,6 +218,38 @@ def derive_gabor_maps(energy: FeatureMap) -> dict[str, FeatureMap]:
         "gabor_aggregate_energy": FeatureMap(
             "gabor_aggregate_energy", data.mean(axis=(0, 1)), **kwargs),
     }
+
+
+def derive_maps(family: str, maps: dict[str, FeatureMap]) -> dict[str, FeatureMap]:
+    """Maps derived on load from a family's stored maps (nothing extra is stored).
+
+    gabor: orientation-, frequency-specific and aggregate energy.
+    center_surround: center-minus-surround contrast (linear, so exact after block
+        averaging) and log((center + eps) / (surround + eps)) of the block-averaged contrasts.
+    local_fft: band power fraction rms_band^2 / rms_total^2 (NaN for invalid bands
+        or windows without power).
+    """
+    if family == "gabor":
+        return derive_gabor_maps(maps["gabor_energy"])
+    if family == "center_surround":
+        center, surround = maps["cs_contrast_center"], maps["cs_contrast_surround"]
+        c, s_ = center.data.astype(np.float32), surround.data.astype(np.float32)
+        kwargs = dict(image_width=center.image_width, image_height=center.image_height,
+                      stride=center.stride)
+        return {
+            "cs_contrast_diff": FeatureMap("cs_contrast_diff", c - s_, **kwargs),
+            "cs_contrast_log_ratio": FeatureMap(
+                "cs_contrast_log_ratio", np.log((c + LOG_RATIO_EPS) / (s_ + LOG_RATIO_EPS)), **kwargs),
+        }
+    if family == "local_fft":
+        band, total = maps["local_fft_band_rms"], maps["local_fft_total_rms"]
+        b, t = band.data.astype(np.float64), total.data.astype(np.float64)[:, None]
+        fraction = np.full(b.shape, np.nan)
+        np.divide(b ** 2, t ** 2, out=fraction, where=(t > 0) & np.isfinite(b))
+        return {"local_fft_band_fraction": FeatureMap(
+            "local_fft_band_fraction", fraction.astype(np.float32),
+            band.image_width, band.image_height, band.stride)}
+    return {}
 
 
 # ----------------------------------------------------------------------------
@@ -303,16 +369,35 @@ class FeatureStore:
             scalars = {key: data[key] for key in spec["scalars"]}
         return maps, scalars
 
+    def available_families(self, image_name: str) -> tuple[str, ...]:
+        """Map-bearing families with a current file for this image."""
+        found = []
+        for family in FAMILIES:
+            if family == "fft":
+                continue
+            path = self.path(family, image_name)
+            if self.config is None:
+                ok = path.is_file()
+            else:
+                ok = output_is_current(path, family, self.config)[0]
+            if ok:
+                found.append(family)
+        return tuple(found)
+
     def load_maps(
         self, image_name: str, families: tuple[str, ...] | None = None
     ) -> dict[str, FeatureMap]:
-        """All stored and derived maps (excluding the global FFT family)."""
+        """Stored and derived maps (excluding the global FFT family).
+
+        With families=None every available family is loaded and missing ones are
+        skipped (older outputs lack the newer families). Explicitly requested
+        families must exist.
+        """
         out: dict[str, FeatureMap] = {}
-        for family in families or tuple(f for f in FAMILIES if f != "fft"):
+        for family in families or self.available_families(image_name):
             maps, _ = self.load_family(image_name, family)
             out.update(maps)
-            if family == "gabor":
-                out.update(derive_gabor_maps(maps["gabor_energy"]))
+            out.update(derive_maps(family, maps))
         return out
 
     def sample(
@@ -327,6 +412,6 @@ class FeatureStore:
             gx = maps["grad_x"].sample(x, y, **kwargs)
             gy = maps["grad_y"].sample(x, y, **kwargs)
             return np.arctan2(gy, gx)
-        if map_name in DERIVED_GABOR:
-            return derive_gabor_maps(maps["gabor_energy"])[map_name].sample(x, y, **kwargs)
-        return maps[map_name].sample(x, y, **kwargs)
+        if map_name in maps:
+            return maps[map_name].sample(x, y, **kwargs)
+        return derive_maps(family, maps)[map_name].sample(x, y, **kwargs)

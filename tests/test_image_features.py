@@ -161,8 +161,8 @@ def test_gaussian_boundary_preserves_constant(mode):
 
 
 def test_gaussian_constant_mode_darkens_border():
-    out = gaussian_filter(np.ones((20, 30), np.float32), 3.0, "constant")
-    assert out[0, 0] < 0.5 and out[10, 15] == pytest.approx(1.0, abs=1e-5)
+    out = gaussian_filter(np.ones((60, 80), np.float32), 3.0, "constant")
+    assert out[0, 0] < 0.5 and out[30, 40] == pytest.approx(1.0, abs=1e-5)
 
 
 def test_block_mean_partial_blocks():
@@ -372,7 +372,8 @@ def test_pipeline_outputs_cache_and_store(tmp_path):
     first = run_extraction(tmp_path, config)
     assert (first.count("computed"), first.count("cached"), first.count("failed")) == (3, 0, 0)
     out = first.output_dir
-    for family in ("luminance", "local_contrast", "gabor", "fft", "gradients"):
+    from src.image_features.feature_config import FAMILIES
+    for family in FAMILIES:  # five original families plus the three newer ones
         assert (out / family / "img0.npz").is_file()
     assert not list(out.rglob("*.tmp"))
     index = pd.read_csv(out / "metadata" / "feature_index.csv")
@@ -460,6 +461,7 @@ def test_config_hash_scope_and_storage_estimate():
         base, preprocessing=PreprocessingConfig(linearize_srgb=True)).family_hash("gabor")
     table = estimate_storage(base).set_index("family")
     assert table.loc["gabor", "maps_per_image"] == 32
+    assert {"orientation_contrast", "center_surround", "local_fft"} <= set(table.index)
     assert table.loc["total", "gb_total"] > 0
     with pytest.raises(ValueError):
         GaborConfig(wavelengths_px=(1.0,))

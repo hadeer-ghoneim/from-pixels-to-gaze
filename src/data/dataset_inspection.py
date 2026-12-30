@@ -30,7 +30,7 @@ from src.data.coordinate_validation import (
 from src.data.dataset_loader import LOGICAL_KEYS, DatasetConfig, load_config, load_dataset
 from src.utils.io_utils import ensure_dir, save_json
 
-OPTIONAL_KEYS = ("fixation_order", "duration", "image_width", "image_height")
+OPTIONAL_KEYS = ("image_width", "image_height")
 Resolved = dict[str, list[tuple[str, str]]]  # logical key -> [(table alias, column), ...]
 
 
@@ -234,7 +234,7 @@ def resolved_from_report(report: Mapping[str, Mapping[str, Any]]) -> Resolved:
 
 
 # --------------------------------------------------------------------------- #
-# Identifiers, order, duration, duplicates, dimensions
+# Identifiers, duplicates, dimensions
 # --------------------------------------------------------------------------- #
 def summarize_identifiers(tables: Mapping[str, pd.DataFrame], resolved: Resolved, max_listed: int = 20) -> dict[str, Any]:
     """Unique-id counts, records per id and cross-table overlap for image/participant ids."""
@@ -299,44 +299,8 @@ def summarize_identifiers(tables: Mapping[str, pd.DataFrame], resolved: Resolved
     return out
 
 
-def inspect_fixation_order(df: pd.DataFrame, order_col: str, group_cols: Sequence[str]) -> dict[str, Any]:
-    """Descriptive checks of a fixation-order column, within image/participant groups if available.
-
-    Reports counts only; it does not decide whether the order is reliable.
-    """
-    values = summarize_numeric(df[order_col], name=order_col)
-    out: dict[str, Any] = {"status": "ok", "column": order_col, "values": values, "grouping_columns": list(group_cols)}
-    if values.get("status") != "ok" or values.get("n_finite", 0) == 0:
-        return out
-    if not group_cols:
-        out["note"] = "No image/participant grouping available in this table; order checked globally only."
-        return out
-    tmp = df[list(group_cols)].copy()
-    tmp["_order"] = pd.to_numeric(df[order_col], errors="coerce").to_numpy(dtype=float, na_value=np.nan)
-    tmp = tmp[np.isfinite(tmp["_order"])]
-    keys = list(group_cols)
-    grp = tmp.groupby(keys, sort=False)["_order"]
-    stats = grp.agg(["min", "max", "nunique", "size"])
-    tmp["_neg"] = (grp.diff() < 0).to_numpy()
-    out.update(
-        n_groups=int(len(stats)),
-        n_groups_with_duplicate_order_values=int((stats["nunique"] != stats["size"]).sum()),
-        n_groups_non_contiguous=int(((stats["max"] - stats["min"] + 1) != stats["nunique"]).sum()),
-        n_groups_not_monotonic_in_file_order=int(tmp.groupby(keys, sort=False)["_neg"].any().sum()),
-        start_value_counts={str(k): int(v) for k, v in stats["min"].value_counts().head(5).items()},
-    )
-    return out
 
 
-def inspect_duration(df: pd.DataFrame, duration_col: str) -> dict[str, Any]:
-    """Numeric summary of the duration column. Units are NOT assumed."""
-    out = {"status": "ok", "column": duration_col, "values": summarize_numeric(df[duration_col], name=duration_col)}
-    num = pd.to_numeric(df[duration_col], errors="coerce") if out["values"].get("status") == "ok" else None
-    if num is not None:
-        out["n_zero"] = int((num == 0).sum())
-        out["n_negative"] = int((num < 0).sum())
-    out["note"] = "Duration units are not assumed; confirm from documentation."
-    return out
 
 
 def summarize_key_duplicates(tables: Mapping[str, pd.DataFrame], resolved: Resolved) -> dict[str, Any]:
@@ -526,8 +490,6 @@ def _collect_unresolved(summary: Mapping[str, Any]) -> list[str]:
         q.extend(coords["hints"])
     else:
         q.append(f"Coordinate validation {coords.get('status')}: {coords.get('reason')}")
-    if summary["fixation_order"]["status"] == "unavailable":
-        q.append("Fixation order unavailable: temporal/scanpath/saccade analyses cannot be justified.")
     return q
 
 
@@ -545,25 +507,11 @@ def build_inspection_summary(config: DatasetConfig, tables: Mapping[str, pd.Data
     mapping = check_column_mapping(config, tables)
     resolved = resolved_from_report(mapping)
 
-    order = {"status": "unavailable", "reason": "fixation_order not mapped"}
-    prim = _primary(resolved, "fixation_order")
-    if prim:
-        a, c = prim
-        groups = [g for g in (_col_in(resolved, "image_id", a), _col_in(resolved, "participant_id", a)) if g]
-        order = inspect_fixation_order(tables[a], c, groups)
-
-    duration = {"status": "unavailable", "reason": "duration not mapped"}
-    prim = _primary(resolved, "duration")
-    if prim:
-        duration = inspect_duration(tables[prim[0]], prim[1])
-
     summary: dict[str, Any] = {
         "files": files,
         "column_mapping": mapping,
         "identifiers": summarize_identifiers(tables, resolved, max_listed),
         "key_duplicates": summarize_key_duplicates(tables, resolved),
-        "fixation_order": order,
-        "duration": duration,
         "image_dimensions": inspect_image_dimensions(tables, resolved),
         "coordinates": inspect_coordinates(config, tables, resolved),
     }
@@ -620,8 +568,7 @@ def render_markdown_report(summary: Mapping[str, Any]) -> str:
         if c["examples"]:
             L += ["", "Flagged examples (row positions, 0-based):", ""]
             L += _md_table(["row", "x", "y", "status", "reasons"], [[e["row_position"], e["x"], e["y"], e["status"], e["reasons"]] for e in c["examples"]])
-    L += ["", "## 5. Fixation order, duration, image dimensions, key duplicates", "",
-          f"- Fixation order: {summary['fixation_order']}", f"- Duration: {summary['duration']}",
+    L += ["", "## 5. Image dimensions and key duplicates", "",
           f"- Image dimensions: {summary['image_dimensions']}", f"- Key duplicates: {summary['key_duplicates']}",
           "", "## 6. Unresolved questions", ""]
     L += [f"- {q}" for q in summary["unresolved_questions"]] or ["- none detected automatically (manual review still required)"]

@@ -1,4 +1,4 @@
-"""Tests for dataset loading, mapping and inspection (synthetic data only; written, not executed)."""
+"""Tests for dataset loading, mapping and spatial inspection on synthetic data."""
 import json
 
 import numpy as np
@@ -8,7 +8,6 @@ import pytest
 from src.data.dataset_inspection import (
     build_inspection_summary,
     check_column_mapping,
-    inspect_fixation_order,
     render_markdown_report,
     summarize_numeric,
     summarize_table,
@@ -105,11 +104,8 @@ def test_missing_optional_columns_make_sections_unavailable():
     fix = pd.DataFrame({"fx": [1.0, 2.0], "fy": [3.0, 4.0]})
     cfg = make_config([FIX], {"fixation_x": "fx", "fixation_y": "fy"})
     summary = build_inspection_summary(cfg, {"fix": fix})
-    assert summary["fixation_order"]["status"] == "unavailable"
-    assert summary["duration"]["status"] == "unavailable"
     assert summary["identifiers"]["image_id"]["status"] == "unavailable"
     assert summary["coordinates"]["status"] == "ok"
-    assert any("fixation_order" in q for q in summary["unresolved_questions"])
     assert isinstance(render_markdown_report(summary), str)
 
 
@@ -156,16 +152,6 @@ def test_coordinates_skipped_when_unmapped():
 
 
 # ---- fixation order --------------------------------------------------------- #
-def test_inspect_fixation_order_group_checks():
-    df = pd.DataFrame(
-        {"img": ["a", "a", "a", "b", "b"], "p": [1, 1, 1, 1, 1], "ord": [1, 2, 2, 2, 4]}
-    )
-    out = inspect_fixation_order(df, "ord", ["img", "p"])
-    assert out["n_groups"] == 2
-    assert out["n_groups_with_duplicate_order_values"] == 1
-    assert out["n_groups_non_contiguous"] == 1
-    assert out["n_groups_not_monotonic_in_file_order"] == 0
-    assert out["start_value_counts"] == {"1.0": 1, "2.0": 1}
 
 
 # ---- loader ------------------------------------------------------------------ #

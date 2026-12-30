@@ -8,7 +8,7 @@ import pandas as pd
 
 
 def participant_summary(trials: pd.DataFrame, fixations: pd.DataFrame) -> pd.DataFrame:
-    """Per-participant trial, fixation and T statistics."""
+    """Per-participant trial and fixation-count summaries."""
     out = trials.groupby("participant").agg(
         n_trials=("trial_id", "size"),
         n_images=("image_id", "nunique"),
@@ -17,9 +17,6 @@ def participant_summary(trials: pd.DataFrame, fixations: pd.DataFrame) -> pd.Dat
         median_fixations=("n_fixations", "median"),
         sd_fixations=("n_fixations", "std"),
     )
-    t = fixations.groupby("participant")["t"]
-    out["mean_t"] = t.mean()
-    out["median_t"] = t.median()
     return out.reset_index()
 
 

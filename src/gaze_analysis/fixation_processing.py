@@ -1,7 +1,7 @@
 """Convert COCO-FreeView records into trial- and fixation-level tables.
 
 No observation is dropped: invalid values become NaN and are flagged.
-T is kept in its original, unverified units.
+The raw T and length fields are not read or interpreted.
 """
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ IMAGE_HEIGHT = 1050
 
 TRIAL_COLUMNS = [
     "trial_id", "participant", "image_id", "split", "condition",
-    "n_x", "n_y", "n_t", "declared_length", "arrays_consistent",
+    "n_x", "n_y", "arrays_consistent",
 ]
 FIXATION_COLUMNS = [
     "trial_id", "participant", "image_id", "split", "condition",
-    "fix_index", "is_initial", "x", "y", "t", "in_bounds",
+    "fix_index", "x", "y", "in_bounds",
 ]
-REQUIRED_KEYS = ("name", "subject", "split", "X", "Y", "T")
+REQUIRED_KEYS = ("name", "subject", "split", "X", "Y")
 
 
 def load_records(path: str | Path) -> list[dict[str, Any]]:
@@ -70,8 +70,7 @@ def records_to_dataframes(
 
         x = _to_float_array(record["X"], "X", trial_id)
         y = _to_float_array(record["Y"], "Y", trial_id)
-        t = _to_float_array(record["T"], "T", trial_id)
-        length = record.get("length")
+
         meta = {
             "trial_id": trial_id,
             "participant": record["subject"],
@@ -79,23 +78,21 @@ def records_to_dataframes(
             "split": record["split"],
             "condition": record.get("condition"),
         }
-        consistent = x.size == y.size == t.size and (length is None or length == x.size)
+        consistent = x.size == y.size
         trial_rows.append({
-            **meta, "n_x": x.size, "n_y": y.size, "n_t": t.size,
-            "declared_length": length, "arrays_consistent": consistent,
+            **meta, "n_x": x.size, "n_y": y.size,
+            "arrays_consistent": consistent,
         })
 
-        n = max(x.size, y.size, t.size)
+        n = max(x.size, y.size)
         if n == 0:
             continue
         xs, ys = _pad(x, n), _pad(y, n)
         frames.append(pd.DataFrame({
             **{key: [value] * n for key, value in meta.items()},
             "fix_index": np.arange(n),
-            "is_initial": np.arange(n) == 0,
             "x": xs,
             "y": ys,
-            "t": _pad(t, n),
             "in_bounds": (xs >= 0) & (xs <= width) & (ys >= 0) & (ys <= height),
         }))
 
@@ -110,25 +107,16 @@ def records_to_dataframes(
 def recompute_trial_statistics(
     trials: pd.DataFrame, fixations: pd.DataFrame
 ) -> pd.DataFrame:
-    """Attach counts and T statistics computed from `fixations`; keeps all trials."""
+    """Attach coordinate-observation counts; keeps all trials."""
     out = trials.copy()
     grouped = fixations.groupby("trial_id")
     ids = out["trial_id"]
     out["n_fixations"] = ids.map(grouped.size()).fillna(0).astype(int)
     n_invalid = (~fixations["in_bounds"].astype(bool)).groupby(fixations["trial_id"]).sum()
     out["n_invalid_coords"] = ids.map(n_invalid).fillna(0).astype(int)
-    t = fixations["t"].astype(float).groupby(fixations["trial_id"])
-    out["t_sum"] = ids.map(t.sum(min_count=1)).astype(float)
-    out["t_mean"] = ids.map(t.mean()).astype(float)
-    out["t_median"] = ids.map(t.median()).astype(float)
     return out
 
 
-def filter_initial(fixations: pd.DataFrame, include_initial: bool) -> pd.DataFrame:
-    """Copy of the fixations, optionally without the initial one. Indices unchanged."""
-    if include_initial:
-        return fixations.copy()
-    return fixations.loc[~fixations["is_initial"].astype(bool)].copy()
 
 
 def validate_sequences(trials: pd.DataFrame, fixations: pd.DataFrame) -> pd.DataFrame:
@@ -141,8 +129,6 @@ def validate_sequences(trials: pd.DataFrame, fixations: pd.DataFrame) -> pd.Data
         "n_inconsistent_trials": int((~trials["arrays_consistent"].astype(bool)).sum()),
         "n_empty_trials": int((trials["n_fixations"] == 0).sum()),
         "n_invalid_coords": int((~fixations["in_bounds"].astype(bool)).sum()),
-        "n_nonfinite_t": int((~np.isfinite(fixations["t"].astype(float))).sum()),
-        "n_negative_t": int((fixations["t"].astype(float) < 0).sum()),
         "n_duplicate_participant_image": int(
             trials.duplicated(["participant", "image_id"]).sum()
         ),
@@ -164,3 +150,8 @@ def describe_values(values: Any) -> dict[str, float]:
         **stats, "mean": finite.mean(), "sd": sd, "min": finite.min(),
         "q25": q25, "median": median, "q75": q75, "max": finite.max(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Evidence about the meaning of T and length (no interpretation is applied)
+# ---------------------------------------------------------------------------

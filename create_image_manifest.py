@@ -1,6 +1,5 @@
 import json
 import csv
-import zlib
 from pathlib import Path
 from collections import defaultdict
 

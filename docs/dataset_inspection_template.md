@@ -46,7 +46,7 @@
 ## 7. Fixation order and duration
 - Fixation order available / reliable? ____ (start value, contiguity, duplicates)
 - Duration available? ____ units: ____ (documented, not assumed)
-- Decision on temporal / saccade analyses: ____
+- Decision on temporal analyses (excluded) / spatial saccade-displacement analyses (pixel-based): ____
 
 ## 8. Validation results
 - Valid / unverified / suspicious / invalid counts: ____ (bounds fully resolved? ____)

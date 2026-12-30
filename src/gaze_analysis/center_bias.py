@@ -73,18 +73,11 @@ def distance_bins(
 
 
 def distance_summary(fixations: pd.DataFrame) -> pd.DataFrame:
-    """Overall, initial (index 0) and first non-initial (index 1) distance statistics."""
-    groups = {
-        "all": fixations,
-        "initial_fixation": fixations[fixations["fix_index"] == 0],
-        "first_after_initial": fixations[fixations["fix_index"] == 1],
-    }
+    """Overall spatial-distance statistics; no fixation-order subgrouping."""
     return pd.DataFrame([
-        {"group": name, "measure": column, **describe_values(frame[column])}
-        for name, frame in groups.items()
+        {"group": "all_fixations", "measure": column, **describe_values(fixations[column])}
         for column in ("center_dist_px", "center_dist_norm", "elliptical_ecc")
     ])
-
 
 def participant_center_bias(fixations: pd.DataFrame) -> pd.DataFrame:
     """Per participant: pooled statistics and a trial-weighted mean."""

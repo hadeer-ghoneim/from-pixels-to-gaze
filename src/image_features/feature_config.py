@@ -10,7 +10,12 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 SCHEMA_VERSION = 1
-FAMILIES = ("luminance", "local_contrast", "gabor", "fft", "gradients")
+BASE_FAMILIES = ("luminance", "local_contrast", "gabor", "fft", "gradients")
+NEW_FAMILIES = ("orientation_contrast", "center_surround", "local_fft", "color")
+# Processing order matters: a family must come after the families it depends on.
+FAMILIES = BASE_FAMILIES + NEW_FAMILIES
+# Derived families are computed from stored files of other families.
+FAMILY_DEPENDENCIES = {"orientation_contrast": ("gabor",)}
 BOUNDARY_MODES = ("reflect", "symmetric", "edge", "constant")
 STORAGE_DTYPES = ("float16", "float32")
 
@@ -148,6 +153,133 @@ class StorageConfig:
 
 
 @dataclass(frozen=True)
+class OrientationContrastConfig:
+    """Center-versus-surround orientation contrast, derived from stored Gabor energy.
+
+    PROVISIONAL: the scales are starting values for diagnostics, not final choices.
+
+    scales_px: (center_sigma, surround_sigma) pairs in full-resolution pixels.
+        Center = normalized Gaussian of center_sigma. Surround = normalized
+        Gaussian of surround_sigma with weights set to zero inside radius
+        inner_radius_factor * center_sigma (an annulus).
+    min_energy_fraction: a location is invalid (NaN) when its center or surround
+        total energy is below this fraction of the image's median total energy.
+    per_wavelength: store l1 and angle difference for every wavelength in addition
+        to the pooled channel (the other measures are stored pooled only).
+    """
+
+    scales_px: tuple[tuple[float, float], ...] = ((8.0, 24.0), (16.0, 48.0))
+    inner_radius_factor: float = 2.0
+    min_energy_fraction: float = 0.01
+    per_wavelength: bool = True
+
+    def __post_init__(self) -> None:
+        if not self.scales_px:
+            raise ValueError("scales_px must not be empty")
+        for center, surround in self.scales_px:
+            if not 0 < center < surround:
+                raise ValueError("each scale needs 0 < center_sigma < surround_sigma")
+        if self.inner_radius_factor < 0 or not 0 <= self.min_energy_fraction < 1:
+            raise ValueError("invalid inner_radius_factor or min_energy_fraction")
+
+
+@dataclass(frozen=True)
+class CenterSurroundConfig:
+    """Luminance center-surround contrast (PROVISIONAL scales, same pair convention
+    as OrientationContrastConfig)."""
+
+    scales_px: tuple[tuple[float, float], ...] = ((4.0, 12.0), (8.0, 24.0), (16.0, 48.0))
+    inner_radius_factor: float = 2.0
+    stride: int = 4
+
+    def __post_init__(self) -> None:
+        _check_stride(self.stride)
+        for center, surround in self.scales_px:
+            if not 0 < center < surround:
+                raise ValueError("each scale needs 0 < center_sigma < surround_sigma")
+
+
+@dataclass(frozen=True)
+class LocalFFTConfig:
+    """Windowed local FFT band energy (PROVISIONAL defaults).
+
+    window_sizes: square windows in pixels. hop_px: spacing of window centers
+    (also the storage stride). Bands are in cycles/pixel, as for the global FFT.
+    min_bins_per_band: a band with fewer usable frequency bins in a window is
+    stored as NaN with a validity flag, never as zero.
+    """
+
+    window_sizes: tuple[int, ...] = (32, 64, 128)
+    hop_px: int = 16
+    band_edges: tuple[float, float] = (1 / 32, 1 / 8)
+    min_bins_per_band: int = 8
+    use_window: bool = True
+
+    def __post_init__(self) -> None:
+        _check_stride(self.hop_px)
+        low, high = self.band_edges
+        if not 0 < low < high < 0.5:
+            raise ValueError("band_edges must satisfy 0 < low < high < 0.5")
+        if any(w < 8 or w % 2 for w in self.window_sizes) or not self.window_sizes:
+            raise ValueError("window_sizes must be non-empty, even and >= 8")
+        if self.min_bins_per_band < 1:
+            raise ValueError("min_bins_per_band must be >= 1")
+
+
+@dataclass(frozen=True)
+class DiagnosticsConfig:
+    """Settings of the scientific diagnostics (no effect on extracted features)."""
+
+    strides: tuple[int, ...] = (1, 2, 4, 8)
+    n_sample_points: int = 5000
+    seed: int = 0
+    orientation_step_deg: float = 2.5
+    n_phases: int = 8
+    shifts_px: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6, 7)
+    jpeg_qualities: tuple[int, ...] = (95, 75)
+    max_images: int = 10
+    # Recommendation thresholds (used by feature_diagnostics.recommend; they never
+    # change any extraction parameter).
+    max_nrmse: float = 0.10
+    min_midpoint_ratio: float = 0.50
+    min_jpeg_correlation: float = 0.90
+    max_periodicity_ratio: float = 2.0
+    max_phase_cv: float = 0.02
+    max_nyquist_leakage: float = 1e-3
+
+    def __post_init__(self) -> None:
+        for stride in self.strides:
+            _check_stride(stride)
+        if self.n_sample_points < 1 or self.orientation_step_deg <= 0:
+            raise ValueError("invalid diagnostics settings")
+
+
+
+
+@dataclass(frozen=True)
+class ColorConfig:
+    """Uncalibrated computational color-opponent features from original sRGB.
+
+    `space` selects cone-opponent-like linear RGB transforms or CIELAB. These
+    representations are not calibrated measurements of retinal/LGN channels.
+    """
+
+    space: str = "cone_opponent"
+    contrast_sigmas: tuple[float, ...] = (4.0, 16.0)
+    stride: int = 4
+    achromatic_threshold: float = 1e-3
+
+    def __post_init__(self) -> None:
+        _check_stride(self.stride)
+        if self.space not in ("cone_opponent", "lab"):
+            raise ValueError("color space must be 'cone_opponent' or 'lab'")
+        if not self.contrast_sigmas or any(s <= 0 for s in self.contrast_sigmas):
+            raise ValueError("contrast_sigmas must be non-empty and positive")
+        if self.achromatic_threshold < 0:
+            raise ValueError("achromatic_threshold must be non-negative")
+
+
+@dataclass(frozen=True)
 class FeatureConfig:
     """All extraction parameters."""
 
@@ -158,29 +290,59 @@ class FeatureConfig:
     gradients: GradientConfig = field(default_factory=GradientConfig)
     fft: FFTConfig = field(default_factory=FFTConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
+    orientation_contrast: OrientationContrastConfig = field(
+        default_factory=OrientationContrastConfig)
+    center_surround: CenterSurroundConfig = field(default_factory=CenterSurroundConfig)
+    local_fft: LocalFFTConfig = field(default_factory=LocalFFTConfig)
+    color: ColorConfig = field(default_factory=ColorConfig)
+    diagnostics: DiagnosticsConfig = field(default_factory=DiagnosticsConfig)
 
     def section(self, family: str) -> Any:
         sections = {
             "luminance": self.luminance, "local_contrast": self.contrast,
             "gabor": self.gabor, "gradients": self.gradients, "fft": self.fft,
+            "orientation_contrast": self.orientation_contrast,
+            "center_surround": self.center_surround, "local_fft": self.local_fft,
+            "color": self.color,
         }
         if family not in sections:
             raise ValueError(f"Unknown family {family!r}; expected one of {FAMILIES}")
         return sections[family]
 
     def stride_for(self, family: str) -> int:
-        """Storage stride of a family (0 for the global FFT descriptors)."""
-        return 0 if family == "fft" else int(self.section(family).stride)
+        """Storage stride of a family (0 for the global FFT descriptors).
+
+        orientation_contrast lives on the Gabor storage grid; local_fft on its hop grid.
+        """
+        if family == "fft":
+            return 0
+        if family == "orientation_contrast":
+            return int(self.gabor.stride)
+        if family == "local_fft":
+            return int(self.local_fft.hop_px)
+        if family == "color":
+            return int(self.color.stride)
+        return int(self.section(family).stride)
 
     def family_hash(self, family: str) -> str:
         """Hash of every parameter that affects the stored values of `family`."""
+        preprocessing = asdict(self.preprocessing)
+        if family == "color":
+            # Color conversion linearizes the retained sRGB pixels itself; luma
+            # weights and the luminance linearization switch do not affect it.
+            preprocessing = {
+                "expected_size": preprocessing["expected_size"],
+                "boundary": preprocessing["boundary"],
+            }
         payload = {
             "schema": SCHEMA_VERSION,
-            "preprocessing": asdict(self.preprocessing),
+            "preprocessing": preprocessing,
             "dtype": self.storage.dtype,
             "family": family,
             "params": asdict(self.section(family)),
         }
+        if family in FAMILY_DEPENDENCIES:  # only derived families; existing hashes unchanged
+            payload["depends_on"] = {dep: self.family_hash(dep) for dep in FAMILY_DEPENDENCIES[family]}
         text = json.dumps(payload, sort_keys=True)
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
