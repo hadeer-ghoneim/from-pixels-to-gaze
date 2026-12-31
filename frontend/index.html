@@ -60,6 +60,22 @@
           <button id="analyze" disabled><span>Analyze image</span><span class="button-arrow" aria-hidden="true">→</span></button>
         </div>
         <p id="status" role="status" aria-live="polite"></p>
+	<div id="progressPanel" class="progress-panel" hidden>
+           <div class="progress-heading">
+             <span id="progressStage">Waiting to start</span>
+           <strong id="progressPercent">0%</strong>
+        </div>
+
+        <div id="progressTrack"
+             class="progress-track"
+             role="progressbar"
+             aria-label="Image analysis progress"
+             aria-valuemin="0"
+             aria-valuemax="100"
+             aria-valuenow="0">
+        <div id="progressFill" class="progress-fill"></div>
+       </div>
+    </div>
       </div>
     </section>
 

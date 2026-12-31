@@ -9,7 +9,9 @@ class AnalysisMetadata(BaseModel):
     analysis_id: str
     original_filename: str
     stored_image: str
-    status: str  # uploaded | placeholder | completed | failed
+    status: str  # uploaded | processing | placeholder | completed | failed
+    progress: int = 0
+    stage: str | None = None
     is_placeholder: bool = False
     message: str | None = None
     model_version: str | None = None

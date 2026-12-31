@@ -111,21 +111,72 @@ async function request(path, options) {
   return body;
 }
 
+function setProgress(progress, stage) {
+  const panel = $("progressPanel");
+  if (!panel) return;
+
+  const value = Math.max(0, Math.min(100, Number(progress) || 0));
+
+  panel.hidden = false;
+  $("progressFill").style.width = `${value}%`;
+  $("progressPercent").textContent = `${value}%`;
+  $("progressStage").textContent = stage || "Analyzing";
+  $("progressTrack").setAttribute("aria-valuenow", String(value));
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForAnalysis(analysisId) {
+  while (true) {
+    const result = await request(`/api/results/${analysisId}`);
+
+    setProgress(result.progress, result.stage);
+
+    if (result.status === "completed") return result;
+
+    if (result.status === "failed") {
+      throw new Error(result.message || "Analysis failed.");
+    }
+
+    await delay(1500);
+  }
+}
+
+
 $("analyze").addEventListener("click", async () => {
   $("analyze").disabled = $("file").disabled = true;
   render(null);
-  setStatus("Analyzing image", "loading");
+  setProgress(0, "Uploading image...");
+  setStatus("Uploading image", "loading");
+
   try {
     const form = new FormData();
     form.append("file", selected);
-    const uploaded = await request("/api/upload", { method: "POST", body: form });
-    const result = await request("/api/analyze", {
+
+    const uploaded = await request("/api/upload", {
+      method: "POST",
+      body: form,
+    });
+
+    setProgress(0, "Starting analysis...");
+    setStatus("Analysis started", "loading");
+
+    await request("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ analysis_id: uploaded.analysis_id }),
     });
+
+    const result = await waitForAnalysis(uploaded.analysis_id);
+
     render(result);
-    setStatus(result.is_placeholder ? `Image received. ${result.message}` : "Analysis complete.", "success");
+    setStatus(
+      result.is_placeholder
+        ? `Image received. ${result.message}`
+        : "Analysis complete.",
+      "success"
+    );
+
   } catch (error) {
     setStatus(error.message, "error");
   } finally {
