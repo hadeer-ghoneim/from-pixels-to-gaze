@@ -1,6 +1,8 @@
 import logging
 import shutil
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -20,8 +22,15 @@ from ..services.storage_service import LocalStorage, get_storage
 router = APIRouter(prefix="/api", tags=["analysis"])
 logger = logging.getLogger(__name__)
 
-# One analysis at a time: each needs ~700 MB and pyplot is not thread-safe.
+# One analysis at a time in this application process.
 _analysis_lock = threading.Lock()
+
+HEARTBEAT_INTERVAL_SECONDS = 30
+STALE_ANALYSIS_SECONDS = 20 * 60
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def _load(storage: LocalStorage, analysis_id: str) -> dict:
@@ -41,8 +50,114 @@ def _update_progress(
         status="processing",
         progress=progress,
         stage=stage,
+        stage_started_at=_now(),
+        updated_at=_now(),
     )
     storage.save(record)
+
+
+def _run_stage(stage: str, function, *args, **kwargs):
+    """Run one pipeline stage and log its execution time."""
+    started = time.monotonic()
+    logger.info("Stage started: %s", stage)
+
+    try:
+        result = function(*args, **kwargs)
+    except Exception:
+        elapsed = time.monotonic() - started
+        logger.exception(
+            "Stage failed: %s (%.2f seconds)",
+            stage,
+            elapsed,
+        )
+        raise
+
+    elapsed = time.monotonic() - started
+    logger.info(
+        "Stage completed: %s (%.2f seconds)",
+        stage,
+        elapsed,
+    )
+
+    return result
+
+
+def _heartbeat_loop(
+    analysis_id: str,
+    storage: LocalStorage,
+    stop_event: threading.Event,
+) -> None:
+    """Keep the analysis heartbeat fresh during long-running stages."""
+    while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
+        try:
+            storage.touch_heartbeat(analysis_id)
+        except Exception:
+            logger.exception(
+                "Could not update heartbeat for analysis %s",
+                analysis_id,
+            )
+
+
+def _recover_stale_analysis(
+    record: dict,
+    storage: LocalStorage,
+    age_seconds: float,
+) -> dict:
+    """Mark an abandoned analysis as failed without deleting its input."""
+    record.update(
+        status="failed",
+        stage="Interrupted",
+        message=(
+            "The analysis stopped responding and was marked as interrupted. "
+            "Please submit the image again."
+        ),
+        failed_at=_now(),
+        updated_at=_now(),
+    )
+
+    storage.save(record)
+
+    logger.warning(
+        "Marked stale analysis %s as failed; last heartbeat %.1f minutes ago",
+        record["analysis_id"],
+        age_seconds / 60,
+    )
+
+    return record
+
+
+def recover_stale_analyses(
+    storage: LocalStorage,
+    max_age_seconds: int = STALE_ANALYSIS_SECONDS,
+) -> int:
+    """
+    Recover processing records that have not updated their heartbeat.
+
+    A grace period prevents a new container from prematurely marking a task
+    in an overlapping old container as failed during deployment.
+    """
+    recovered = 0
+
+    for record, age in storage.iter_processing():
+        if age is None or age <= max_age_seconds:
+            continue
+
+        try:
+            _recover_stale_analysis(record, storage, age)
+            recovered += 1
+        except Exception:
+            logger.exception(
+                "Could not recover stale analysis %s",
+                record.get("analysis_id"),
+            )
+
+    if recovered:
+        logger.warning(
+            "Recovered %d stale analysis record(s)",
+            recovered,
+        )
+
+    return recovered
 
 
 @router.post("/analyze", response_model=AnalysisMetadata)
@@ -57,7 +172,12 @@ def analyze(
         return record
 
     if record["status"] == "processing":
-        raise HTTPException(409, "This analysis is already running.")
+        age = storage.heartbeat_age(request.analysis_id)
+
+        if age is not None and age > STALE_ANALYSIS_SECONDS:
+            record = _recover_stale_analysis(record, storage, age)
+        else:
+            raise HTTPException(409, "This analysis is already running.")
 
     if not _analysis_lock.acquire(blocking=False):
         raise HTTPException(
@@ -71,8 +191,13 @@ def analyze(
             progress=0,
             stage="Queued",
             message="Analysis has been queued.",
+            started_at=_now(),
+            stage_started_at=_now(),
+            updated_at=_now(),
         )
+
         storage.save(record)
+        storage.touch_heartbeat(request.analysis_id)
 
         background_tasks.add_task(
             _run_analysis,
@@ -91,33 +216,75 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
     record = None
     folder = None
 
+    stop_heartbeat = threading.Event()
+    heartbeat_thread = threading.Thread(
+        target=_heartbeat_loop,
+        args=(analysis_id, storage, stop_heartbeat),
+        name=f"analysis-heartbeat-{analysis_id[:8]}",
+        daemon=True,
+    )
+
     try:
         record = storage.load(analysis_id)
         folder = storage.folder(analysis_id)
         image = folder / record["stored_image"]
 
-        _update_progress(record, storage, 0, "Preparing analysis")
+        storage.touch_heartbeat(analysis_id)
+        heartbeat_thread.start()
 
-        research_image = prepare_research_input(image, folder)
-        _update_progress(record, storage, 10, "Preprocessing complete")
+        logger.info("Analysis started: %s", analysis_id)
 
-        feature_maps = extract_feature_maps(research_image, folder)
-        _update_progress(record, storage, 50, "Feature extraction complete")
+        _update_progress(
+            record, storage, 0, "Preparing analysis"
+        )
+        research_image = _run_stage(
+            "Preprocessing",
+            prepare_research_input,
+            image,
+            folder,
+        )
 
-        saliency, version = predict_saliency(research_image, folder)
-        _update_progress(record, storage, 65, "Saliency map generated")
+        _update_progress(
+            record, storage, 10, "Preprocessing complete"
+        )
+        feature_maps = _run_stage(
+            "Feature extraction",
+            extract_feature_maps,
+            research_image,
+            folder,
+        )
 
-        virtual_gaze = create_virtual_gaze(
+        _update_progress(
+            record, storage, 50, "Feature extraction complete"
+        )
+        saliency, version = _run_stage(
+            "Saliency prediction",
+            predict_saliency,
+            research_image,
+            folder,
+        )
+
+        _update_progress(
+            record, storage, 65, "Saliency map generated"
+        )
+        virtual_gaze = _run_stage(
+            "Virtual gaze generation",
+            create_virtual_gaze,
             research_image,
             folder,
             folder / "integrated_saliency_raw.npy",
         )
-        _update_progress(record, storage, 80, "Virtual gaze generated")
 
-        additional_maps = extract_detailed_visualizations(
+        _update_progress(
+            record, storage, 80, "Virtual gaze generated"
+        )
+        additional_maps = _run_stage(
+            "Detailed visualizations",
+            extract_detailed_visualizations,
             research_image,
             folder,
         )
+
         additional_maps[
             "Feature-only saliency (no center prior)"
         ] = "feature_only_saliency.png"
@@ -129,7 +296,9 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
             "Detailed visualizations complete",
         )
 
-        human_fixation_overlay = create_ground_truth_overlay(
+        human_fixation_overlay = _run_stage(
+            "Ground-truth comparison",
+            create_ground_truth_overlay,
             image,
             record["original_filename"],
             folder,
@@ -147,6 +316,8 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
             status="completed",
             progress=100,
             stage="Completed",
+            completed_at=_now(),
+            updated_at=_now(),
             is_placeholder=False,
             message=(
                 "Image was aspect-preservingly letterboxed to 1680x1050, "
@@ -170,6 +341,8 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
             fixation_map=human_fixation_overlay,
         )
 
+        logger.info("Analysis completed successfully: %s", analysis_id)
+
     except Exception:
         logger.exception("Analysis %s failed", analysis_id)
 
@@ -177,10 +350,17 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
             record.update(
                 status="failed",
                 stage="Failed",
+                failed_at=_now(),
+                updated_at=_now(),
                 message="Analysis failed. Please try a different image.",
             )
 
     finally:
+        stop_heartbeat.set()
+
+        if heartbeat_thread.is_alive():
+            heartbeat_thread.join(timeout=2)
+
         if folder is not None:
             shutil.rmtree(
                 folder / "research_features",
@@ -207,10 +387,17 @@ def get_results(
     analysis_id: str,
     storage: LocalStorage = Depends(get_storage),
 ):
-    return _load(storage, analysis_id)
+    record = _load(storage, analysis_id)
+
+    if record["status"] == "processing":
+        age = storage.heartbeat_age(analysis_id)
+
+        if age is not None and age > STALE_ANALYSIS_SECONDS:
+            record = _recover_stale_analysis(record, storage, age)
+
+    return record
 
 
-# Keep the old route and support the results-prefixed route used by the frontend.
 @router.get("/results/{analysis_id}/files/{filename}")
 @router.get("/files/{analysis_id}/{filename}")
 def get_file(
@@ -222,13 +409,11 @@ def get_file(
     _load(storage, analysis_id)
     folder = storage.folder(analysis_id)
 
-    # Metadata is available only through the results API.
     if filename in {"metadata.json", "metadata.json.tmp"}:
         raise HTTPException(404, "File not found.")
 
     path = (folder / filename).resolve()
 
-    # Prevent path traversal and reject missing files.
     if folder.resolve() not in path.parents or not path.is_file():
         raise HTTPException(404, "File not found.")
 
