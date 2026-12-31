@@ -6,7 +6,7 @@ Run from the project root:
 
 Inputs:
   data/raw/fixations/COCOFreeView_fixations_trainval.json
-  outputs/integrated_saliency_pilot_v2/maps/<image_id>/saliency_maps.npz
+  outputs/integrated_saliency_pilot_v4/maps/<image_id>/saliency_maps.npz
   outputs/image_features/ (optional local feature maps for dwell-time estimates)
 
 Virtual paths and dwell-time estimates are computed from image features only.
@@ -37,14 +37,28 @@ from src.image_features.feature_config import FeatureConfig
 from src.image_features.feature_maps import FeatureStore
 
 FIXATION_FILE = PROJECT_ROOT / "data/raw/fixations/COCOFreeView_fixations_trainval.json"
-MAP_ROOT = PROJECT_ROOT / "outputs/integrated_saliency_pilot_v2/maps"
-OUTPUT_ROOT = PROJECT_ROOT / "outputs/virtual_gaze_evaluation_pilot_v2"
+MAP_ROOT = PROJECT_ROOT / "outputs/integrated_saliency_pilot_v4/maps"
+OUTPUT_ROOT = PROJECT_ROOT / "outputs/virtual_gaze_evaluation_pilot_v4"
 
-MAP_KEY = "integrated_equal_weight"
+MAP_VARIANTS = {
+    "feature_only": "feature_only_equal_weight",
+    "center_only": "gaussian_center_prior",
+    "combined_feature_center": "combined_feature_center",
+}
+CENTER_WEIGHT = 0.15
 FEATURE_DIR = PROJECT_ROOT / "outputs/image_features"
 RANDOM_SEED = 20261230
 CONDITION = "freeview"
 
+
+
+def display_path(path: Path) -> str:
+    """Prefer project-relative paths while keeping temporary test paths valid."""
+    path = Path(path)
+    try:
+        return str(path.relative_to(PROJECT_ROOT))
+    except ValueError:
+        return str(path)
 
 def normalized_points(points: np.ndarray, width: int, height: int) -> np.ndarray:
     points = np.asarray(points, dtype=float)
@@ -177,6 +191,16 @@ def read_human_trials(records: list[dict], selected_ids: set[str]) -> list[dict]
         )
     return trials
 
+def finite_mean(values: np.ndarray, axis: int = 0) -> np.ndarray:
+    """Average finite values only, preserving NaN where no valid value exists."""
+    array = np.asarray(values, dtype=np.float32)
+    valid = np.isfinite(array)
+    totals = np.sum(np.where(valid, array, 0.0), axis=axis)
+    counts = np.sum(valid, axis=axis)
+
+    result = np.full(totals.shape, np.nan, dtype=np.float32)
+    np.divide(totals, counts, out=result, where=counts > 0)
+    return result
 
 def load_duration_feature_fields(store: FeatureStore, image_id: str, target_shape: tuple[int, int]) -> dict[str, np.ndarray]:
     """Load optional image-only feature fields for the dwell-time heuristic."""
@@ -198,7 +222,7 @@ def load_duration_feature_fields(store: FeatureStore, image_id: str, target_shap
             continue
         values = np.asarray(fmap.to_full_resolution(), dtype=np.float32)
         if values.ndim > 2:
-            values = np.nanmean(values.reshape((-1, *values.shape[-2:])), axis=0)
+            values = finite_mean(values.reshape((-1, *values.shape[-2:])), axis=0)
         if values.shape != target_shape:
             factors = (target_shape[0] / values.shape[0], target_shape[1] / values.shape[1])
             values = zoom(values, factors, order=1)[:target_shape[0], :target_shape[1]]
@@ -228,85 +252,90 @@ def main() -> None:
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     feature_store = FeatureStore(FEATURE_DIR, config=FeatureConfig())
 
-    virtual_by_id: dict[str, dict] = {}
+    virtual_by_variant: dict[str, dict[str, dict]] = {name: {} for name in MAP_VARIANTS}
     generation_rows = []
 
     for image_id in sorted(selected_ids):
         map_path = map_by_id[image_id]
-        saliency, image_width, image_height = load_integrated_saliency_map(
-            str(map_path), key=MAP_KEY
-        )
+        with np.load(map_path, allow_pickle=False) as data:
+            missing = [key for key in MAP_VARIANTS.values() if key not in data.files]
+            if missing:
+                raise RuntimeError(
+                    f"{map_path} is missing required ablation maps {missing}. "
+                    "Rebuild maps with scripts/run_integrated_saliency.py."
+                )
+            image_width = int(np.asarray(data["image_width"]).squeeze())
+            image_height = int(np.asarray(data["image_height"]).squeeze())
+            maps = {name: np.asarray(data[key], dtype=np.float32) for name, key in MAP_VARIANTS.items()}
 
         image_trials = [t for t in human_trials if t["image_id"] == image_id]
         split_values = sorted({t["split"] for t in image_trials})
         image_split = split_values[0] if split_values else "unknown"
-        feature_fields = load_duration_feature_fields(feature_store, image_id, saliency.shape)
-        virtual_path = generate_feature_driven_scanpath(
-            saliency_map=saliency,
-            image_width=image_width,
-            image_height=image_height,
-            count=8,
-            feature_maps=feature_fields,
-        )
+        feature_fields = load_duration_feature_fields(feature_store, image_id, maps["feature_only"].shape)
 
-        virtual_by_id[image_id] = {
-            "path": virtual_path,
-            "width": image_width,
-            "height": image_height,
-            "split": image_split,
-            "map_path": str(map_path.relative_to(PROJECT_ROOT)),
-            "duration_feature_fields": sorted(feature_fields),
-        }
-
-        total_duration = float(sum(p["estimated_duration_ms"] for p in virtual_path))
-        generation_rows.append(
-            {
-                "image_id": image_id,
-                "split": image_split,
-                "map_path": str(map_path.relative_to(PROJECT_ROOT)),
-                "map_shape": f"{saliency.shape[0]}x{saliency.shape[1]}",
-                "virtual_fixations": len(virtual_path),
-                "virtual_total_estimated_duration_ms": total_duration,
-                "duration_method": "feature-driven relative dwell-time heuristic (not fitted to human T)",
-                "duration_feature_fields": ";".join(sorted(feature_fields)),
+        for variant, saliency in maps.items():
+            virtual_path = generate_feature_driven_scanpath(
+                saliency_map=saliency,
+                image_width=image_width,
+                image_height=image_height,
+                count=8,
+                feature_maps=feature_fields,
+                # Dwell heuristic is held constant across spatial-prior ablations.
+                duration_saliency_map=maps["feature_only"],
+            )
+            virtual_by_variant[variant][image_id] = {
+                "path": virtual_path, "width": image_width, "height": image_height,
+                "split": image_split, "map_path": display_path(map_path),
+                "duration_feature_fields": sorted(feature_fields),
             }
-        )
+            generation_rows.append({
+                "image_id": image_id, "model_variant": variant, "split": image_split,
+                "map_path": display_path(map_path),
+                "map_key": MAP_VARIANTS[variant], "map_shape": f"{saliency.shape[0]}x{saliency.shape[1]}",
+                "virtual_fixations": len(virtual_path),
+                "virtual_total_estimated_duration_ms": float(sum(p["estimated_duration_ms"] for p in virtual_path)),
+                "duration_method": "same feature-only dwell heuristic across spatial-prior variants; not fitted to human T",
+                "duration_feature_fields": ";".join(sorted(feature_fields)),
+                "center_prior_weight": CENTER_WEIGHT if variant == "combined_feature_center" else (1.0 if variant == "center_only" else 0.0),
+            })
 
+    # Preserve the original JSON contract for the combined model and add a
+    # complete variant-indexed artifact for the three-way comparison.
+    combined_paths = virtual_by_variant["combined_feature_center"]
     (OUTPUT_ROOT / "virtual_scanpaths.json").write_text(
-        json.dumps(
-            {image_id: {"width": item["width"], "height": item["height"], "split": item["split"],
-                        "duration_feature_fields": item["duration_feature_fields"], "fixations": item["path"]}
-             for image_id, item in virtual_by_id.items()},
-            indent=2,
-        ),
-        encoding="utf-8",
+        json.dumps({image_id: {"width": item["width"], "height": item["height"],
+                              "split": item["split"], "duration_feature_fields": item["duration_feature_fields"],
+                              "fixations": item["path"]}
+                    for image_id, item in combined_paths.items()}, indent=2), encoding="utf-8"
+    )
+    (OUTPUT_ROOT / "virtual_scanpaths_by_variant.json").write_text(
+        json.dumps({variant: {image_id: {"width": item["width"], "height": item["height"],
+                                         "split": item["split"], "duration_feature_fields": item["duration_feature_fields"],
+                                         "fixations": item["path"]}
+                             for image_id, item in image_items.items()}
+                    for variant, image_items in virtual_by_variant.items()}, indent=2), encoding="utf-8"
     )
 
     trial_rows = []
-    for human in human_trials:
-        image_id = human["image_id"]
-        virtual = virtual_by_id[image_id]
-        vpath = virtual["path"]
-        vxy = np.asarray([[p["x"], p["y"]] for p in vpath], dtype=float)
-        vdur = np.asarray([p["estimated_duration_ms"] for p in vpath], dtype=float)
-
-        metrics = spatial_metrics(
-            vxy, human["xy"], virtual["width"], virtual["height"]
-        )
-        metrics.update(
-            {
-                "image_id": image_id,
-                "participant": human["participant"],
-                "split": human["split"],
+    for variant, image_items in virtual_by_variant.items():
+        for human in human_trials:
+            image_id = human["image_id"]
+            virtual = image_items[image_id]
+            vpath = virtual["path"]
+            vxy = np.asarray([[p["x"], p["y"]] for p in vpath], dtype=float)
+            vdur = np.asarray([p["estimated_duration_ms"] for p in vpath], dtype=float)
+            metrics = spatial_metrics(vxy, human["xy"], virtual["width"], virtual["height"])
+            metrics.update({
+                "image_id": image_id, "participant": human["participant"], "split": human["split"],
+                "model_variant": variant,
                 "human_total_fixation_duration_ms": float(human["durations"].sum()),
                 "virtual_total_estimated_duration_ms": float(vdur.sum()),
                 "total_duration_abs_error_ms": float(abs(vdur.sum() - human["durations"].sum())),
                 "duration_wasserstein_ms": wasserstein_1d(vdur, human["durations"]),
                 "human_fixation_duration_median_ms": float(np.median(human["durations"])),
                 "virtual_fixation_duration_median_ms": float(np.median(vdur)),
-            }
-        )
-        trial_rows.append(metrics)
+            })
+            trial_rows.append(metrics)
 
     # Human-human baseline: all unordered pairs of observers on the same image.
     hh_rows = []
@@ -315,8 +344,8 @@ def main() -> None:
         trials_by_image.setdefault(trial["image_id"], []).append(trial)
 
     for image_id, image_trials in trials_by_image.items():
-        width = virtual_by_id[image_id]["width"]
-        height = virtual_by_id[image_id]["height"]
+        width = combined_paths[image_id]["width"]
+        height = combined_paths[image_id]["height"]
         for a, b in combinations(image_trials, 2):
             m = spatial_metrics(a["xy"], b["xy"], width, height)
             m.update(
@@ -345,7 +374,7 @@ def main() -> None:
         "total_duration_abs_error_ms",
     ]
     image_summary = (
-        trial_df.groupby(["image_id", "split"], as_index=False)[numeric_metrics]
+        trial_df.groupby(["image_id", "split", "model_variant"], as_index=False)[numeric_metrics]
         .mean()
         .rename(columns={c: f"mean_{c}" for c in numeric_metrics})
     )
@@ -357,17 +386,19 @@ def main() -> None:
 
     # Compact run metadata and data-integrity summary.
     metadata = {
-        "fixation_file": str(FIXATION_FILE.relative_to(PROJECT_ROOT)),
-        "map_root": str(MAP_ROOT.relative_to(PROJECT_ROOT)),
-        "map_key": MAP_KEY,
-        "output_root": str(OUTPUT_ROOT.relative_to(PROJECT_ROOT)),
+        "fixation_file": display_path(FIXATION_FILE),
+        "map_root": display_path(MAP_ROOT),
+        "map_variants": MAP_VARIANTS,
+        "center_prior": {"type": "Gaussian spatial prior", "center_weight": CENTER_WEIGHT, "sigma_fraction_of_half_diagonal": 0.25, "learned_from_human_fixations": False},
+        "ablation_design": "feature-only vs center-only vs combined feature+center; same feature-only duration heuristic across variants",
+        "output_root": display_path(OUTPUT_ROOT),
         "random_seed": RANDOM_SEED,
         "matched_map_images": len(selected_ids),
         "valid_human_trials": len(human_trials),
         "train_human_trials": sum(t["split"] == "train" for t in human_trials),
         "valid_human_trials_split": sum(t["split"] == "valid" for t in human_trials),
         "human_human_pairs": len(hh_df),
-        "virtual_scanpath_method": "equal-weight saliency local-maximum ranking with non-maximum suppression",
+        "virtual_scanpath_method": "three fixed saliency variants, each ranked by local maxima with non-maximum suppression",
         "virtual_duration_method": "fixed feature-driven relative dwell-time heuristic; no human fixation labels used",
         "duration_bounds_ms": [180.0, 500.0],
         "duration_feature_sources": {
@@ -403,6 +434,7 @@ def main() -> None:
         "virtual_scanpath_generation_summary.csv",
         "image_level_summary.csv",
         "virtual_scanpaths.json",
+        "virtual_scanpaths_by_variant.json",
         "run_metadata.json",
     ]:
         print(f" - {name}")

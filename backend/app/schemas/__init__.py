@@ -18,6 +18,7 @@ class AnalysisMetadata(BaseModel):
     saliency_map: str | None = None
     virtual_gaze_map: str | None = None
     virtual_fixations: list[dict] = Field(default_factory=list)
+    virtual_gaze_variants: dict[str, dict] = Field(default_factory=dict)
     virtual_gaze_method: str | None = None
     virtual_gaze_note: str | None = None
     virtual_duration_method: str | None = None

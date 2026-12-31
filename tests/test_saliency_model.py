@@ -1,10 +1,13 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.image_features.feature_maps import FeatureMap
 from src.image_features.family_integration import FamilyMapResult
 from src.image_features.saliency_model import (
     build_equal_weight_saliency_map,
+    build_gaussian_center_prior,
+    combine_feature_map_with_center_prior,
     _design_for_image,
     _metrics,
     _fixation_density,
@@ -143,3 +146,26 @@ def test_paired_bootstrap_uses_same_images_for_model_difference():
     np.testing.assert_allclose(row["difference"], 0.2)
     np.testing.assert_allclose(row["ci95_low"], 0.2)
     np.testing.assert_allclose(row["ci95_high"], 0.2)
+
+
+def test_gaussian_center_prior_peaks_at_image_center():
+    template = FeatureMap("template", np.zeros((5, 7), dtype=np.float32), 70, 50, 10)
+    prior = build_gaussian_center_prior(template)
+    y, x = np.unravel_index(np.argmax(prior.data), prior.data.shape)
+    assert (x, y) == (3, 2)
+    assert prior.data[2, 3] == 1.0
+    assert prior.data[2, 3] > prior.data[0, 0]
+
+
+def test_combined_map_uses_fixed_feature_and_center_contributions():
+    feature = _result("features", [[0.0, 1.0], [0.0, 1.0]]).primary
+    center = FeatureMap("center", np.array([[1.0, 0.0], [1.0, 0.0]], dtype=np.float32), 8, 8, 4)
+    combined = combine_feature_map_with_center_prior(feature, center, center_weight=0.2)
+    np.testing.assert_allclose(combined.data, [[0.2, 0.8], [0.2, 0.8]])
+
+
+def test_center_prior_weight_is_validated():
+    template = FeatureMap("template", np.zeros((2, 2), dtype=np.float32), 8, 8, 4)
+    prior = build_gaussian_center_prior(template)
+    with pytest.raises(ValueError):
+        combine_feature_map_with_center_prior(template, prior, center_weight=1.1)

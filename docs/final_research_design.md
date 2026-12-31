@@ -35,3 +35,8 @@ Notebook 06 must show the same original image in two panels for each participant
 - Avoid pseudoreplication: retain participant/image structure and use image-level aggregation/bootstrap where image generalization is the target.
 - Keep the existing Gabor configuration unchanged until controlled, documented sensitivity tests support a decision. The current Gabor decision record remains OPEN.
 - The website and research evaluator must call the same shared virtual scanpath and duration implementation.
+
+
+## Global center prior extension
+
+A fixed Gaussian spatial prior is now kept separate from the eight image-feature families. The primary combined saliency map uses 85% equal-weight feature saliency and 15% Gaussian center prior (sigma = 0.25 image half-diagonal). Feature-only and center-only maps are retained as baselines. This prior is not learned or tuned using human fixation labels. Center-surround remains a distinct contextual image feature. The prior affects spatial saliency peak ranking and therefore virtual scanpath selection/order; it is not currently added as a dwell-time component.

@@ -19,6 +19,7 @@ from src.gaze_analysis.fixation_processing import load_records, records_to_dataf
 from src.image_features.feature_maps import FeatureStore
 from src.image_features.saliency_model import (
     EvaluationConfig, build_equal_weight_saliency_map, build_family_maps,
+    build_gaussian_center_prior, combine_feature_map_with_center_prior,
     evaluate_grouped_models, save_saliency_maps,
 )
 
@@ -32,6 +33,7 @@ def main() -> None:
     parser.add_argument("--max-images", type=int, default=None)
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--center-weight", type=float, default=0.15, help="Fixed non-fitted Gaussian center-prior contribution")
     parser.add_argument("--skip-evaluation", action="store_true")
     args = parser.parse_args()
 
@@ -69,7 +71,9 @@ def main() -> None:
     for i, image_name in enumerate(available, 1):
         family_maps = build_family_maps(store, image_name, target_stride=args.stride)
         integrated = build_equal_weight_saliency_map(family_maps)
-        saved = save_saliency_maps(map_root, image_name, family_maps, integrated)
+        center_prior = build_gaussian_center_prior(integrated)
+        combined = combine_feature_map_with_center_prior(integrated, center_prior, center_weight=args.center_weight)
+        saved = save_saliency_maps(map_root, image_name, family_maps, integrated, center_prior=center_prior, combined=combined, center_weight=args.center_weight)
         manifest_rows.append({"image_name": image_name, "n_families": len(family_maps),
                               "families": ";".join(family_maps), "output_dir": str(saved)})
         if i % 50 == 0 or i == len(available):

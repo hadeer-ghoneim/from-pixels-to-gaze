@@ -25,3 +25,8 @@ main{max-width:1240px;margin:auto;padding:0 36px}.intro{min-height:410px;padding
 .gaze-points{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
 .gaze-point{padding:9px 12px;border-radius:6px;background:#eef7f5;color:#29454a;font-size:14px;font-weight:700}
 .gaze-disclaimer{margin:13px 0 0;color:#687b80;font-size:13px;line-height:1.6}
+
+/* Three-way saliency and virtual-scanpath ablation cards. */
+#saliency,#virtualGazeVisual{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:17px;max-width:none}
+#saliency figure,#virtualGazeVisual figure{max-width:none}
+#saliency figure img,#virtualGazeVisual figure img{aspect-ratio:4/3}

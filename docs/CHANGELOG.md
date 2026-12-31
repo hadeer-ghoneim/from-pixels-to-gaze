@@ -16,3 +16,14 @@
 - Made the integrated runner retain records when the optional `condition` key is absent or null; explicitly non-freeview records remain excluded.
 - Removed unused imports from the integrated runner and image-manifest script.
 - Added regression tests for the stored multi-sigma color shape and equivalence of grouped versus DataFrame fixation lookup.
+
+
+## 2026-12-31 — Explicit center-prior integration (v2)
+
+- Added a fixed Gaussian center-prior map, independent of human fixation labels.
+- Preserved feature-only and center-only maps and added an explicit combined map (85% feature / 15% center).
+- Updated the pilot map builder and virtual-scanpath evaluator to use the combined map for the primary path.
+- Updated the website backend and frontend to expose feature-only and center-prior visualizations and describe the combined model accurately.
+- Updated Notebook 06 with a feature-only / center-only / combined scanpath spatial ablation and retained the missing dwell-component fallback.
+- Added unit tests for center-prior geometry, combination, and weight validation.
+- The 15% contribution is a fixed initial design setting, not an empirically optimized parameter; no performance-improvement claim is made before running the updated evaluation.

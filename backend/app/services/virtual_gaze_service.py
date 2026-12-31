@@ -1,4 +1,4 @@
-"""Render the shared feature-driven ranked virtual scanpath."""
+"""Render feature-only, center-only, and combined virtual scanpath variants."""
 from __future__ import annotations
 
 import json
@@ -12,6 +12,13 @@ from src.gaze_analysis.virtual_gaze_generation import generate_feature_driven_sc
 from src.image_features.feature_config import FeatureConfig
 from src.image_features.feature_maps import FeatureStore
 
+CENTER_WEIGHT = 0.15
+VARIANTS = {
+    "feature_only": "Feature-only (no center prior)",
+    "center_only": "Center prior only",
+    "combined_feature_center": "Combined feature + center prior",
+}
+
 
 def _map_for_saliency_grid(feature_map, target_shape: tuple[int, int]) -> np.ndarray:
     values = np.asarray(feature_map.to_full_resolution(), dtype=np.float32)
@@ -19,8 +26,7 @@ def _map_for_saliency_grid(feature_map, target_shape: tuple[int, int]) -> np.nda
         values = np.nanmean(values.reshape((-1, *values.shape[-2:])), axis=0)
     if values.shape != target_shape:
         factors = (target_shape[0] / values.shape[0], target_shape[1] / values.shape[1])
-        values = zoom(values, factors, order=1)
-        values = values[:target_shape[0], :target_shape[1]]
+        values = zoom(values, factors, order=1)[:target_shape[0], :target_shape[1]]
     return values
 
 
@@ -44,27 +50,12 @@ def _load_duration_feature_maps(image_path: Path, output_dir: Path, target_shape
     return result
 
 
-def create_virtual_gaze(
-    image_path: Path,
-    output_dir: Path,
-    saliency_array_path: Path,
-    *,
-    count: int = 8,
-) -> dict:
-    """Create a deterministic ranked path with feature-driven duration estimates."""
-    saliency = np.load(saliency_array_path).astype(np.float32)
-    with Image.open(image_path) as source:
-        base = source.convert("RGB")
-    width, height = base.size
-    duration_features = _load_duration_feature_maps(image_path, output_dir, saliency.shape)
-    records = generate_feature_driven_scanpath(
-        saliency, width, height, count=count, feature_maps=duration_features
-    )
-
+def _draw_scanpath(base: Image.Image, records: list[dict], destination: Path) -> None:
     overlay = base.copy()
     draw = ImageDraw.Draw(overlay, "RGBA")
     font = ImageFont.load_default()
     coords = [(p["x"], p["y"]) for p in records]
+    width, height = base.size
     if len(coords) > 1:
         draw.line(coords, fill=(0, 108, 102, 225), width=max(3, width // 420), joint="curve")
         for (x1, y1), (x2, y2) in zip(coords, coords[1:]):
@@ -91,34 +82,55 @@ def create_virtual_gaze(
         bbox = draw.textbbox((0, 0), label, font=font)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
         draw.text((x - tw / 2, y - th / 2 - 1), label, fill=(255, 255, 255, 255), font=font)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    overlay.save(destination, format="PNG")
 
+
+def create_virtual_gaze(image_path: Path, output_dir: Path, saliency_array_path: Path, *, count: int = 8) -> dict:
+    """Create three scanpaths; center bias changes spatial ranking, not dwell heuristic."""
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    overlay_name = "virtual_gaze_scanpath.png"
-    overlay.save(output_dir / overlay_name, format="PNG")
+    combined = np.load(saliency_array_path).astype(np.float32)
+    feature_only_path = output_dir / "feature_only_saliency_raw.npy"
+    center_prior_path = output_dir / "gaussian_center_prior_raw.npy"
+    if not feature_only_path.is_file() or not center_prior_path.is_file():
+        raise FileNotFoundError("Feature-only and Gaussian center-prior arrays are required for scanpath ablations.")
+    feature_only = np.load(feature_only_path).astype(np.float32)
+    center_only = np.load(center_prior_path).astype(np.float32)
+    if feature_only.shape != combined.shape or center_only.shape != combined.shape:
+        raise ValueError("Feature-only, center-only, and combined saliency maps must share one grid.")
+
+    with Image.open(image_path) as source:
+        base = source.convert("RGB")
+    width, height = base.size
+    duration_features = _load_duration_feature_maps(image_path, output_dir, feature_only.shape)
+    maps = {"feature_only": feature_only, "center_only": center_only, "combined_feature_center": combined}
+    variants: dict[str, dict] = {}
+    for variant, saliency in maps.items():
+        records = generate_feature_driven_scanpath(
+            saliency, width, height, count=count, feature_maps=duration_features,
+            # Hold dwell-time estimation independent of center-prior strength.
+            duration_saliency_map=feature_only,
+        )
+        filename = f"virtual_gaze_scanpath_{variant}.png"
+        _draw_scanpath(base, records, output_dir / filename)
+        variants[variant] = {"label": VARIANTS[variant], "map": filename, "fixations": records}
+
     payload = {
-        "method": "equal-weight saliency local-maximum ranking with non-maximum suppression",
-        "duration_method": "fixed feature-driven relative dwell-time heuristic",
-        "duration_components": [
-            "saliency strength", "peak prominence", "local feature complexity",
-            "shortest-wavelength Gabor / high-band local-FFT energy", "local peak isolation",
-        ],
-        "duration_bounds_ms": [180.0, 500.0],
+        "method": "three fixed saliency ablations: feature-only, center-only, and combined (85% feature + 15% Gaussian center prior)",
+        "center_prior": {"type": "Gaussian spatial prior", "center_weight": CENTER_WEIGHT,
+                         "sigma_fraction_of_half_diagonal": 0.25, "learned_from_human_fixations": False},
+        "duration_method": "same fixed feature-driven relative dwell-time heuristic across all spatial variants; center prior does not enter duration estimation",
         "duration_feature_fields_used": sorted(duration_features),
-        "interpretation": (
-            "Feature-driven ranked virtual scanpath with estimated relative dwell times; "
-            "not measured human gaze and not a validated prediction of individual gaze order or duration."
-        ),
-        "image_width": width,
-        "image_height": height,
-        "fixations": records,
+        "interpretation": ("Feature-driven ranked virtual scanpaths with heuristic relative dwell-time estimates; "
+                           "not measured human gaze or validated predictions of individual gaze order or duration."),
+        "image_width": width, "image_height": height, "variants": variants,
     }
-    (output_dir / "virtual_gaze_fixations.json").write_text(
-        json.dumps(payload, indent=2), encoding="utf-8"
-    )
+    (output_dir / "virtual_gaze_variants.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    combined_variant = variants["combined_feature_center"]
     return {
-        "virtual_gaze_map": overlay_name,
-        "virtual_fixations": records,
+        "virtual_gaze_map": combined_variant["map"],
+        "virtual_fixations": combined_variant["fixations"],
+        "virtual_gaze_variants": variants,
         "virtual_gaze_method": payload["method"],
         "virtual_gaze_note": payload["interpretation"],
         "virtual_duration_method": payload["duration_method"],

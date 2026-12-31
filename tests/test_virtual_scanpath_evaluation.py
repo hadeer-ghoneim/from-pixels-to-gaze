@@ -118,3 +118,27 @@ def test_single_virtual_fixation_gets_neutral_midrange_duration_estimate():
     points = generate_feature_driven_scanpath(saliency, 200, 200, count=8)
     assert len(points) == 1
     assert points[0]["estimated_duration_ms"] == pytest.approx(340.0)
+
+
+def test_center_prior_changes_spatial_ranking_without_changing_dwell_field():
+    feature = np.zeros((40, 40), dtype=np.float32)
+    feature[8, 8] = 1.0
+    feature[30, 30] = 0.8
+    center = np.exp(-(((np.arange(40)[None, :] - 19.5) ** 2) + ((np.arange(40)[:, None] - 19.5) ** 2)) / (2 * 12.0 ** 2)).astype(np.float32)
+    combined = 0.85 * feature + 0.15 * center
+
+    feature_path = generate_feature_driven_scanpath(
+        feature, 400, 400, count=2, duration_saliency_map=feature
+    )
+    center_path = generate_feature_driven_scanpath(
+        center, 400, 400, count=2, duration_saliency_map=feature
+    )
+    combined_path = generate_feature_driven_scanpath(
+        combined, 400, 400, count=2, duration_saliency_map=feature
+    )
+
+    assert [(p["x"], p["y"]) for p in feature_path] != [(p["x"], p["y"]) for p in center_path]
+    # Each path's dwell estimate is still generated from the same feature-only
+    # field, rather than from the center-prior map used to rank its peaks.
+    assert all(180 <= p["estimated_duration_ms"] <= 500 for path in (feature_path, center_path, combined_path) for p in path)
+    assert all("estimated_duration_ms" in p for path in (feature_path, center_path, combined_path) for p in path)

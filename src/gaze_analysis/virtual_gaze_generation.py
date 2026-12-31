@@ -37,6 +37,16 @@ def _robust_unit(values: np.ndarray) -> np.ndarray:
         out[finite] = np.clip((arr[finite] - lo) / (hi - lo), 0.0, 1.0)
     return out
 
+def finite_mean(values: np.ndarray, axis: int = 0) -> np.ndarray:
+    """Average finite values only, preserving NaN where no valid value exists."""
+    array = np.asarray(values, dtype=np.float32)
+    valid = np.isfinite(array)
+    totals = np.sum(np.where(valid, array, 0.0), axis=axis)
+    counts = np.sum(valid, axis=axis)
+
+    result = np.full(totals.shape, np.nan, dtype=np.float32)
+    np.divide(totals, counts, out=result, where=counts > 0)
+    return result
 
 def _feature_field(feature_maps: Mapping[str, np.ndarray] | None, names: tuple[str, ...], shape: tuple[int, int]) -> np.ndarray | None:
     if not feature_maps:
@@ -52,17 +62,17 @@ def _feature_field(feature_maps: Mapping[str, np.ndarray] | None, names: tuple[s
             if value.ndim == 3:
                 value = value[0]
             elif value.ndim > 3:
-                value = value.reshape((-1, *value.shape[-3:]))[:, 0].mean(axis=0)
+                value = finite_mean(value.reshape((-1, *value.shape[-3:]))[:, 0], axis=0)
         elif name in ("local_fft_band_fraction", "local_fft_band_rms"):
             # Local FFT bands are ordered low, mid, high; retain the high band.
             if value.ndim == 3 and value.shape[0] == 3:
                 value = value[2]
             elif value.ndim == 4 and value.shape[-3] == 3:
-                value = np.nanmean(value[..., 2, :, :], axis=0)
+                value = finite_mean(value[..., 2, :, :], axis=0)
             elif value.ndim > 2:
-                value = np.nanmean(value.reshape((-1, *value.shape[-2:])), axis=0)
+                value = finite_mean(value.reshape((-1, *value.shape[-2:])), axis=0)
         elif value.ndim > 2:
-            value = np.nanmean(value.reshape((-1, *value.shape[-2:])), axis=0)
+            value = finite_mean(value.reshape((-1, *value.shape[-2:])), axis=0)
         if value.ndim != 2:
             continue
         if value.shape != shape:
@@ -177,6 +187,7 @@ def generate_feature_driven_scanpath(
     *,
     count: int = 8,
     feature_maps: Mapping[str, np.ndarray] | None = None,
+    duration_saliency_map: np.ndarray | None = None,
     smooth_sigma: float = 1.15,
     nms_radius_fraction: float = 0.055,
     min_duration_ms: float = DURATION_MIN_MS,
@@ -216,8 +227,14 @@ def generate_feature_driven_scanpath(
          int(np.clip(round((y + 0.5) * image_height / h), 0, image_height - 1)))
         for x, y, _ in selected_grid
     ]
+    # Spatial-prior ablations alter peak selection only. Dwell-time estimates
+    # use the feature-only saliency field so center bias cannot directly inflate
+    # estimated durations.
+    duration_field = clean if duration_saliency_map is None else np.asarray(duration_saliency_map, dtype=np.float32)
+    if duration_field.shape != clean.shape or not np.isfinite(duration_field).any():
+        raise ValueError("duration_saliency_map must be finite and match saliency_map shape")
     dwell = estimate_feature_driven_durations(
-        clean, [(gx, gy) for gx, gy, _ in selected_grid], feature_maps=feature_maps,
+        duration_field, [(gx, gy) for gx, gy, _ in selected_grid], feature_maps=feature_maps,
         min_duration_ms=min_duration_ms, max_duration_ms=max_duration_ms,
         component_weights=component_weights,
     )

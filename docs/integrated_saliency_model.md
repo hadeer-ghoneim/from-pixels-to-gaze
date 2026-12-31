@@ -89,3 +89,10 @@ related but distinct question and uses its own matching and weighting procedure.
 
 Pilot results based on a small image subset are exploratory only. Scientific claims
 require the planned held-out evaluation on an adequately sized image set.
+
+
+## Explicit Gaussian center prior (v2)
+
+The model now retains three separately inspectable maps: (1) equal-weight image-feature saliency, (2) a fixed two-dimensional Gaussian center prior, and (3) their combined map. The combined map is defined as `0.85 * normalized_feature_map + 0.15 * normalized_center_prior`. The Gaussian is centered on the canonical image center and uses sigma equal to 0.25 of the image half-diagonal. These settings are fixed design parameters, not estimated from COCO-FreeView fixation labels. The website and virtual-scanpath evaluator use the combined map for the primary feature-driven ranked path; the feature-only and center-only maps remain explicit baselines for ablation and interpretation. Center-surround remains a separate image-feature family and is not treated as equivalent to global center bias.
+
+The 0.15 weight is a pre-specified starting setting, not an empirically established optimum. It must be included in sensitivity/ablation reporting; no claim of improved human agreement is made until the updated pilot/full evaluation is run.

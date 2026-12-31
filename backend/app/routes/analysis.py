@@ -33,6 +33,8 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
             research_image, folder, folder / "integrated_saliency_raw.npy", count=8
         )
         additional_maps = extract_detailed_visualizations(research_image, folder)
+        additional_maps["Feature-only saliency (no center prior)"] = "feature_only_saliency.png"
+        additional_maps["Gaussian center prior"] = "gaussian_center_prior.png"
         human_fixation_overlay = create_ground_truth_overlay(
             image, record["original_filename"], folder,
             project_root=Path(__file__).resolve().parents[3],
@@ -40,12 +42,13 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
         record.update(
             status="completed",
             is_placeholder=False,
-            message="Image was aspect-preservingly letterboxed to 1680x1050, then analyzed with the research equal-weight feature pipeline.",
+            message="Image was aspect-preservingly letterboxed to 1680x1050, then analyzed with equal-weight feature integration plus a fixed 15% Gaussian center prior. The prior is not fitted to human fixation labels.",
             feature_maps=feature_maps,
             additional_maps=additional_maps,
             saliency_map=saliency,
             virtual_gaze_map=virtual_gaze["virtual_gaze_map"],
             virtual_fixations=virtual_gaze["virtual_fixations"],
+            virtual_gaze_variants=virtual_gaze.get("virtual_gaze_variants", {}),
             virtual_gaze_method=virtual_gaze["virtual_gaze_method"],
             virtual_gaze_note=virtual_gaze["virtual_gaze_note"],
             virtual_duration_method=virtual_gaze["virtual_duration_method"],

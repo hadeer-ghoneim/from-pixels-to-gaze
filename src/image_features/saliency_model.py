@@ -85,21 +85,60 @@ def build_equal_weight_saliency_map(
     return FeatureMap(output_name, mean, template.image_width, template.image_height, template.stride)
 
 
+def build_gaussian_center_prior(
+    template: FeatureMap, *, sigma_fraction: float = 0.25
+) -> FeatureMap:
+    """Create a Gaussian spatial prior on the feature-map grid (not gaze-trained)."""
+    if not 0 < sigma_fraction <= 2:
+        raise ValueError("sigma_fraction must be in (0, 2]")
+    h, w = template.data.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    x_px, y_px = (xx + 0.5) * template.stride, (yy + 0.5) * template.stride
+    cx, cy = template.image_width / 2.0, template.image_height / 2.0
+    sigma = max(1.0, sigma_fraction * float(np.hypot(cx, cy)))
+    prior = np.exp(-((x_px-cx)**2 + (y_px-cy)**2) / (2.0*sigma**2)).astype(np.float32)
+    prior /= max(float(prior.max()), 1e-8)
+    return FeatureMap("gaussian_center_prior", prior, template.image_width, template.image_height, template.stride)
+
+
+def combine_feature_map_with_center_prior(
+    feature_map: FeatureMap, center_prior: FeatureMap, *, center_weight: float = 0.15
+) -> FeatureMap:
+    """Blend normalized feature saliency and an explicit spatial prior."""
+    if not 0.0 <= center_weight <= 1.0:
+        raise ValueError("center_weight must be between 0 and 1")
+    if (feature_map.data.shape != center_prior.data.shape or feature_map.image_width != center_prior.image_width
+            or feature_map.image_height != center_prior.image_height or feature_map.stride != center_prior.stride):
+        raise ValueError("Feature and center-prior maps must share the same grid")
+    feature = np.nan_to_num(np.asarray(feature_map.data, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    prior = np.nan_to_num(np.asarray(center_prior.data, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    lo, hi = float(feature.min()), float(feature.max())
+    feature = (feature-lo)/(hi-lo) if hi > lo else np.zeros_like(feature)
+    prior_max = float(prior.max()); prior = prior/prior_max if prior_max > 0 else prior
+    combined = (1.0-center_weight)*feature + center_weight*prior
+    return FeatureMap("integrated_feature_plus_center_prior", combined.astype(np.float32), feature_map.image_width, feature_map.image_height, feature_map.stride)
+
+
 def save_saliency_maps(
     output_dir: str | Path, image_name: str,
     family_maps: Mapping[str, FamilyMapResult], integrated: FeatureMap,
+    *, center_prior: FeatureMap | None = None, combined: FeatureMap | None = None, center_weight: float = 0.15,
 ) -> Path:
     """Save family maps, integrated map and provenance without modifying source maps."""
     root = Path(output_dir) / Path(image_name).stem
     root.mkdir(parents=True, exist_ok=True)
     payload: dict[str, np.ndarray] = {
         "integrated_equal_weight": integrated.data.astype(np.float32),
+        "feature_only_equal_weight": integrated.data.astype(np.float32),
         "image_width": np.asarray(integrated.image_width),
         "image_height": np.asarray(integrated.image_height),
         "stride": np.asarray(integrated.stride),
     }
+    if center_prior is not None: payload["gaussian_center_prior"] = center_prior.data.astype(np.float32)
+    if combined is not None: payload["combined_feature_center"] = combined.data.astype(np.float32)
     metadata = {
         "image_name": image_name,
+        "center_prior": {"type": "2-D Gaussian spatial prior", "sigma_fraction_of_half_diagonal": 0.25, "center_weight": center_weight, "not_learned_from_fixations": True},
         "integration": "equal-weight mean of normalized family maps",
         "families": {},
     }
@@ -112,7 +151,7 @@ def save_saliency_maps(
 
     import matplotlib.pyplot as plt
     for key, values in payload.items():
-        if key == "integrated_equal_weight" or key.startswith("family__"):
+        if key in ("integrated_equal_weight", "gaussian_center_prior", "combined_feature_center") or key.startswith("family__"):
             arr = np.asarray(values, dtype=np.float32)
             if arr.ndim == 2:
                 finite = np.isfinite(arr)

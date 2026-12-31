@@ -12,11 +12,11 @@ The project is observational: it studies associations and correspondence with hu
 
 1. Extract eight spatial feature families independently of gaze data: luminance, local contrast, Gabor energy, gradients, color opponency, center-surround, orientation contrast, and local FFT.
 2. Normalize and combine family maps with **equal-weight feature integration**. No fixation classifier or learned feature weights are used in the final pipeline.
-3. Generate a **Feature-driven Ranked Virtual Scanpath** by sorting local maxima in the integrated map and applying non-maximum suppression (NMS).
+3. Generate three **Feature-driven Ranked Virtual Scanpath** variants: feature-only, center-prior-only, and combined feature + center prior. Each ranks local maxima with non-maximum suppression (NMS).
 4. Estimate relative virtual dwell times from image-only saliency strength, peak prominence, local feature complexity, high spatial-frequency energy, and local peak isolation. The default heuristic maps its composite score to 180–500 ms. These are heuristic estimates, not measured or validated human fixation durations.
 5. Keep COCO-FreeView human fixation coordinates, order, and observed `T` durations independent as behavioral ground truth for evaluation.
 
-The research evaluator and website call the same scanpath/duration implementation. The website letterboxes uploaded images to 1680×1050 while preserving aspect ratio so pixel-scale feature settings match the research pipeline.
+The research evaluator compares all three spatial variants against the same human trials and retains a human–human baseline. The website backend exposes the same three scanpath variants and their corresponding maps. The Gaussian center prior affects spatial peak selection only; each variant uses the same feature-only dwell-time heuristic, so the center map is not an input to duration estimation. The research evaluator and website call the same scanpath/duration implementation. The website letterboxes uploaded images to 1680×1050 while preserving aspect ratio so pixel-scale feature settings match the research pipeline.
 
 ## Repository layout
 
@@ -24,7 +24,7 @@ The research evaluator and website call the same scanpath/duration implementatio
 - `src/gaze_analysis/` — fixation analysis, scanpath metrics, and the shared virtual scanpath/dwell-time generator.
 - `notebooks/01–06` — dataset inspection, gaze behavior, feature extraction/diagnostics/visualization, and the integrated research analysis.
 - `scripts/run_integrated_saliency.py` — build equal-weight saliency maps and evaluate fixed image-only maps.
-- `scripts/evaluate_virtual_scanpaths.py` — generate virtual paths and compare them with human trials and human–human baselines.
+- `scripts/evaluate_virtual_scanpaths.py` — compare feature-only, center-only, and combined virtual paths with human trials and human–human baselines; writes model-variant labels to the metrics tables.
 - `backend/` and `frontend/` — interactive image-analysis website.
 - `docs/final_research_design.md` — final scientific design and safeguards.
 
@@ -91,3 +91,20 @@ Run from the project root:
 ```cmd
 python -m pytest -q
 ```
+
+
+### Center-prior update (v2)
+
+The primary combined model uses 85% equal-weight image-feature saliency and 15% fixed Gaussian center prior. Evaluation now compares three fixed variants—feature-only, center-only, and combined—against the same human trials, with a human–human baseline. The trial and image-level CSVs include `model_variant`; `virtual_scanpaths_by_variant.json` stores all three generated paths. The center prior is independent of human fixation labels and distinct from the center-surround feature family. Dwell-time estimates use the same feature-only duration field for all three variants; the center prior is not used as a duration cue. The backend and website show the three saliency maps and three corresponding virtual scanpaths. Rebuild pilot maps before evaluation so the NPZ files contain all three map keys.
+
+### Notebook updates — Gaussian center-prior integration
+
+The research notebooks now document and visualize the same three-way spatial ablation used by the evaluation script and website:
+
+- `feature_only`: equal-weight integration of the eight image-derived feature families.
+- `center_only`: a fixed Gaussian spatial prior.
+- `combined_feature_center`: 85% feature-only saliency + 15% center prior.
+
+The center prior is not a ninth image-feature family. It is applied after equal-weight feature integration and participates in the final saliency map used for virtual spatial peak selection and ranking. In all three scanpath variants, the relative dwell-time heuristic receives the same feature-only map, isolating the center-prior effect to spatial selection. The notebooks use no fixation data to construct feature maps or tune the prior weight.
+
+Updated notebooks: `03_image_feature_extraction.ipynb`, `04_feature_diagnostics.ipynb`, `05_feature_visualization.ipynb`, and `06_fixation_vs_control_analysis.ipynb`.

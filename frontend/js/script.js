@@ -38,30 +38,46 @@ function render(result) {
   const empty = result ? "Not computed yet" : "No result";
   $("features").replaceChildren(...Object.entries(FEATURES).map(
     ([key, title]) => card(title, url(result?.feature_maps[key]), empty)));
-  $("saliency").replaceChildren(card("Predicted saliency", url(result?.saliency_map), empty));
+  const saliencyCards = [
+    card("Combined feature + center-prior saliency", url(result?.saliency_map), empty),
+    ...Object.entries(result?.additional_maps || {})
+      .filter(([title]) => title === "Feature-only saliency (no center prior)" || title === "Gaussian center prior")
+      .map(([title, filename]) => card(title, url(filename), empty)),
+  ];
+  $("saliency").replaceChildren(...saliencyCards);
   const details = Object.entries(result?.additional_maps || {}).map(
     ([title, filename]) => card(title, url(filename), empty));
   $("details").replaceChildren(...details);
-  const virtualAvailable = Boolean(result?.virtual_gaze_map && result?.virtual_fixations?.length);
+  const variants = result?.virtual_gaze_variants || {};
+  const variantEntries = Object.entries(variants);
+  const virtualAvailable = variantEntries.length > 0 || Boolean(result?.virtual_gaze_map && result?.virtual_fixations?.length);
   $("virtualGazeSection").hidden = !virtualAvailable;
-  $("virtualGazeVisual").replaceChildren(...(virtualAvailable ? [card("Feature-driven ranked virtual scanpath", url(result.virtual_gaze_map), empty)] : []));
+  const scanpathCards = variantEntries.length
+    ? variantEntries.map(([key, value]) => card(value.label || key, url(value.map), empty))
+    : (virtualAvailable ? [card("Combined feature + center-prior scanpath", url(result.virtual_gaze_map), empty)] : []);
+  $("virtualGazeVisual").replaceChildren(...scanpathCards);
   const stats = $("virtualGazeStats");
   stats.replaceChildren();
-  if (virtualAvailable) {
+  const shownVariants = variantEntries.length ? variantEntries : (virtualAvailable ? [["combined_feature_center", {label: "Combined feature + center prior", fixations: result.virtual_fixations}]] : []);
+  for (const [key, variant] of shownVariants) {
+    const section = document.createElement("section");
     const heading = document.createElement("h3");
-    heading.textContent = `${result.virtual_fixations.length} ranked virtual fixations`;
-    stats.append(heading);
+    heading.textContent = `${variant.label || key}: ${(variant.fixations || []).length} ranked virtual fixations`;
+    section.append(heading);
     const table = document.createElement("div");
     table.className = "gaze-points";
-    for (const point of result.virtual_fixations) {
+    for (const point of (variant.fixations || [])) {
       const item = document.createElement("div");
       item.className = "gaze-point";
-      item.textContent = `#${point.index}  ·  x: ${point.x}, y: ${point.y}  ·  estimated ${point.estimated_duration_ms} ms  ·  dwell score ${point.dwell_score}`;
+      item.textContent = `#${point.index}  ·  x: ${point.x}, y: ${point.y}  ·  estimated ${point.estimated_duration_ms} ms`;
       table.append(item);
     }
-    stats.append(table);
+    section.append(table);
+    stats.append(section);
+  }
+  if (virtualAvailable) {
     const note = $("virtualGazeNote");
-    if (note) note.textContent = result.virtual_gaze_note || "Feature-driven virtual path; estimated durations are not measured human durations.";
+    if (note) note.textContent = result.virtual_gaze_note || "Three spatial variants; the center prior changes peak selection, not the feature-only dwell-time heuristic.";
   }
   const truth = Boolean(result?.ground_truth_available && result.fixation_map);
   $("fixationSection").hidden = !truth;

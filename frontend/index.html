@@ -82,19 +82,19 @@
     <section class="results-section saliency-section" aria-labelledby="saliency-title">
       <div class="section-heading">
         <div><p class="kicker">🎯 04 / VISUAL SELECTION</p><h2 id="saliency-title">Integrated predicted gaze fixations saliency map</h2></div>
-        <p class="section-note">A combined view of<br>visual conspicuity</p>
+        <p class="section-note">Feature-only · Center-only<br>Combined feature + center prior</p>
       </div>
       <div id="saliency" class="wide"></div>
     </section>
 
     <section id="virtualGazeSection" class="results-section virtual-gaze-section" hidden aria-labelledby="virtual-gaze-title">
       <div class="section-heading">
-        <div><p class="kicker">👁 05 / FEATURE-DRIVEN VIRTUAL GAZE</p><h2 id="virtual-gaze-title">Feature-driven ranked virtual scanpath</h2></div>
-        <p class="section-note">Image-feature-ranked points<br>not measured human gaze</p>
+        <div><p class="kicker">👁 05 / FEATURE-DRIVEN VIRTUAL GAZE</p><h2 id="virtual-gaze-title">Virtual scanpath ablation</h2></div>
+        <p class="section-note">Compare three spatial-selection variants<br>not measured human gaze</p>
       </div>
       <div id="virtualGazeVisual" class="wide"></div>
       <div id="virtualGazeStats" class="gaze-stats"></div>
-      <p id="virtualGazeNote" class="gaze-disclaimer">Research note: points are ranked local maxima from the equal-weight saliency map using non-maximum suppression. Durations are image-feature-derived heuristic estimates, not measured or validated human fixation durations.</p>
+      <p id="virtualGazeNote" class="gaze-disclaimer">Research note: compare feature-only, center-only, and combined ranked paths. The center prior changes spatial peak selection only; all variants use the same feature-only dwell-time heuristic. Durations are estimates, not measured or validated human fixation durations.</p>
     </section>
 
     <section id="fixationSection" class="results-section" hidden aria-labelledby="fixation-title">

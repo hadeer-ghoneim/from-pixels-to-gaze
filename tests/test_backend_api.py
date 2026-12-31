@@ -48,6 +48,7 @@ def test_upload_analyze_retrieve(client, tmp_path, monkeypatch, name, fmt, mime)
     def fake_virtual(image, folder, saliency, count=8):
         return {
             "virtual_gaze_map": "virtual_gaze_scanpath.png",
+            "virtual_gaze_variants": {"feature_only": {"label": "Feature-only", "map": "feature.png", "fixations": []}, "center_only": {"label": "Center-only", "map": "center.png", "fixations": []}, "combined_feature_center": {"label": "Combined", "map": "combined.png", "fixations": [{"index": 1, "x": 2, "y": 3, "estimated_duration_ms": 250.0}]}},
             "virtual_fixations": [{"index": 1, "x": 2, "y": 3, "estimated_duration_ms": 250.0}],
             "virtual_gaze_method": "NMS ranked peaks",
             "virtual_gaze_note": "Feature-driven ranked virtual scanpath",
@@ -67,6 +68,7 @@ def test_upload_analyze_retrieve(client, tmp_path, monkeypatch, name, fmt, mime)
     assert result["saliency_map"] == "integrated_predicted_saliency.png"
     assert result["virtual_fixations"][0]["estimated_duration_ms"] == 250.0
     assert result["virtual_duration_method"] == "feature-driven heuristic"
+    assert set(result["virtual_gaze_variants"]) == {"feature_only", "center_only", "combined_feature_center"}
     assert client.get(f"/api/results/{key}").json() == result
     assert json.loads((tmp_path / key / "metadata.json").read_text()) == result
     assert client.get(f"/api/results/{key}/files/{result['stored_image']}").status_code == 200
@@ -137,3 +139,31 @@ def test_ground_truth_overlay_requires_exact_stimulus_match(tmp_path):
     Image.new("RGB", (40, 30), "black").save(upload_path, format="JPEG")
     mismatch = create_ground_truth_overlay(upload_path, "known.jpg", tmp_path / "out2", project_root=root)
     assert mismatch is None
+
+
+def test_virtual_gaze_backend_builds_three_center_prior_variants(tmp_path, monkeypatch):
+    import numpy as np
+    from backend.app.services import virtual_gaze_service
+
+    image_path = tmp_path / "sample.png"
+    Image.new("RGB", (400, 400), "white").save(image_path)
+    output = tmp_path / "analysis"
+    output.mkdir()
+    yy, xx = np.mgrid[0:40, 0:40]
+    feature = np.exp(-(((xx - 8) ** 2 + (yy - 8) ** 2) / (2 * 3.0 ** 2)))
+    feature += 0.8 * np.exp(-(((xx - 31) ** 2 + (yy - 30) ** 2) / (2 * 4.0 ** 2)))
+    center = np.exp(-(((xx - 19.5) ** 2 + (yy - 19.5) ** 2) / (2 * 13.0 ** 2)))
+    combined = 0.85 * (feature - feature.min()) / (feature.max() - feature.min()) + 0.15 * center
+    np.save(output / "feature_only_saliency_raw.npy", feature.astype(np.float32))
+    np.save(output / "gaussian_center_prior_raw.npy", center.astype(np.float32))
+    np.save(output / "integrated_saliency_raw.npy", combined.astype(np.float32))
+    monkeypatch.setattr(virtual_gaze_service, "_load_duration_feature_maps", lambda *args: {})
+
+    result = virtual_gaze_service.create_virtual_gaze(
+        image_path, output, output / "integrated_saliency_raw.npy", count=3
+    )
+    assert set(result["virtual_gaze_variants"]) == {"feature_only", "center_only", "combined_feature_center"}
+    for variant in result["virtual_gaze_variants"].values():
+        assert (output / variant["map"]).is_file()
+        assert variant["fixations"]
+    assert result["virtual_gaze_map"] == result["virtual_gaze_variants"]["combined_feature_center"]["map"]
