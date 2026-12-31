@@ -1,3 +1,4 @@
+
 import logging
 import shutil
 import threading
@@ -57,7 +58,7 @@ def _update_progress(
 
 
 def _run_stage(stage: str, function, *args, **kwargs):
-    """Run one pipeline stage and log its execution time."""
+    """Run a pipeline stage and log its execution time."""
     started = time.monotonic()
     logger.info("Stage started: %s", stage)
 
@@ -87,7 +88,7 @@ def _heartbeat_loop(
     storage: LocalStorage,
     stop_event: threading.Event,
 ) -> None:
-    """Keep the analysis heartbeat fresh during long-running stages."""
+    """Update the heartbeat during long-running analysis stages."""
     while not stop_event.wait(HEARTBEAT_INTERVAL_SECONDS):
         try:
             storage.touch_heartbeat(analysis_id)
@@ -103,7 +104,7 @@ def _recover_stale_analysis(
     storage: LocalStorage,
     age_seconds: float,
 ) -> dict:
-    """Mark an abandoned analysis as failed without deleting its input."""
+    """Mark an abandoned analysis as interrupted."""
     record.update(
         status="failed",
         stage="Interrupted",
@@ -118,7 +119,8 @@ def _recover_stale_analysis(
     storage.save(record)
 
     logger.warning(
-        "Marked stale analysis %s as failed; last heartbeat %.1f minutes ago",
+        "Marked stale analysis %s as failed; "
+        "last heartbeat %.1f minutes ago",
         record["analysis_id"],
         age_seconds / 60,
     )
@@ -130,12 +132,7 @@ def recover_stale_analyses(
     storage: LocalStorage,
     max_age_seconds: int = STALE_ANALYSIS_SECONDS,
 ) -> int:
-    """
-    Recover processing records that have not updated their heartbeat.
-
-    A grace period prevents a new container from prematurely marking a task
-    in an overlapping old container as failed during deployment.
-    """
+    """Recover processing records with expired heartbeats."""
     recovered = 0
 
     for record, age in storage.iter_processing():
@@ -177,12 +174,16 @@ def analyze(
         if age is not None and age > STALE_ANALYSIS_SECONDS:
             record = _recover_stale_analysis(record, storage, age)
         else:
-            raise HTTPException(409, "This analysis is already running.")
+            raise HTTPException(
+                409,
+                "This analysis is already running.",
+            )
 
     if not _analysis_lock.acquire(blocking=False):
         raise HTTPException(
             503,
-            "Another image is being analyzed. Please try again in a few minutes.",
+            "Another image is being analyzed. "
+            "Please try again in a few minutes.",
         )
 
     try:
@@ -212,11 +213,15 @@ def analyze(
         raise
 
 
-def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
+def _run_analysis(
+    analysis_id: str,
+    storage: LocalStorage,
+) -> None:
     record = None
     folder = None
 
     stop_heartbeat = threading.Event()
+
     heartbeat_thread = threading.Thread(
         target=_heartbeat_loop,
         args=(analysis_id, storage, stop_heartbeat),
@@ -235,8 +240,12 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
         logger.info("Analysis started: %s", analysis_id)
 
         _update_progress(
-            record, storage, 0, "Preparing analysis"
+            record,
+            storage,
+            0,
+            "Preparing analysis",
         )
+
         research_image = _run_stage(
             "Preprocessing",
             prepare_research_input,
@@ -245,8 +254,12 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
         )
 
         _update_progress(
-            record, storage, 10, "Preprocessing complete"
+            record,
+            storage,
+            10,
+            "Preprocessing complete",
         )
+
         feature_maps = _run_stage(
             "Feature extraction",
             extract_feature_maps,
@@ -255,8 +268,12 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
         )
 
         _update_progress(
-            record, storage, 50, "Feature extraction complete"
+            record,
+            storage,
+            50,
+            "Feature extraction complete",
         )
+
         saliency, version = _run_stage(
             "Saliency prediction",
             predict_saliency,
@@ -265,8 +282,12 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
         )
 
         _update_progress(
-            record, storage, 65, "Saliency map generated"
+            record,
+            storage,
+            65,
+            "Saliency map generated",
         )
+
         virtual_gaze = _run_stage(
             "Virtual gaze generation",
             create_virtual_gaze,
@@ -276,8 +297,12 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
         )
 
         _update_progress(
-            record, storage, 80, "Virtual gaze generated"
+            record,
+            storage,
+            80,
+            "Virtual gaze generated",
         )
+
         additional_maps = _run_stage(
             "Detailed visualizations",
             extract_detailed_visualizations,
@@ -331,20 +356,31 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
             virtual_gaze_map=virtual_gaze["virtual_gaze_map"],
             virtual_fixations=virtual_gaze["virtual_fixations"],
             virtual_gaze_variants=virtual_gaze.get(
-                "virtual_gaze_variants", {}
+                "virtual_gaze_variants",
+                {},
             ),
             virtual_gaze_method=virtual_gaze["virtual_gaze_method"],
             virtual_gaze_note=virtual_gaze["virtual_gaze_note"],
-            virtual_duration_method=virtual_gaze["virtual_duration_method"],
+            virtual_duration_method=virtual_gaze[
+                "virtual_duration_method"
+            ],
             model_version=version,
-            ground_truth_available=human_fixation_overlay is not None,
+            ground_truth_available=(
+                human_fixation_overlay is not None
+            ),
             fixation_map=human_fixation_overlay,
         )
 
-        logger.info("Analysis completed successfully: %s", analysis_id)
+        logger.info(
+            "Analysis completed successfully: %s",
+            analysis_id,
+        )
 
     except Exception:
-        logger.exception("Analysis %s failed", analysis_id)
+        logger.exception(
+            "Analysis %s failed",
+            analysis_id,
+        )
 
         if record is not None:
             record.update(
@@ -352,7 +388,9 @@ def _run_analysis(analysis_id: str, storage: LocalStorage) -> None:
                 stage="Failed",
                 failed_at=_now(),
                 updated_at=_now(),
-                message="Analysis failed. Please try a different image.",
+                message=(
+                    "Analysis failed. Please try a different image."
+                ),
             )
 
     finally:
@@ -393,7 +431,11 @@ def get_results(
         age = storage.heartbeat_age(analysis_id)
 
         if age is not None and age > STALE_ANALYSIS_SECONDS:
-            record = _recover_stale_analysis(record, storage, age)
+            record = _recover_stale_analysis(
+                record,
+                storage,
+                age,
+            )
 
     return record
 
@@ -407,6 +449,7 @@ def get_file(
     storage: LocalStorage = Depends(get_storage),
 ):
     _load(storage, analysis_id)
+
     folder = storage.folder(analysis_id)
 
     if filename in {"metadata.json", "metadata.json.tmp"}:
