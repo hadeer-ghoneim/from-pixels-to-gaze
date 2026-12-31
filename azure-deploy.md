@@ -9,7 +9,9 @@ no localhost URL or separate frontend host is required.
 - App Service: Linux, Python 3.12, Basic B1.
 - Deployment source: GitHub (the repository's `main` branch).
 - Startup command: `bash startup.sh`
-- App setting: `WEBSITES_ENABLE_APP_SERVICE_STORAGE=true`
+- App setting: `SCM_DO_BUILD_DURING_DEPLOYMENT=1` (installs `requirements.txt`)
+- Always On: enabled; Health check path: `/api/health`
+- App setting (optional): `MAX_ANALYSES=20` (older results are deleted)
 - App setting (optional): `APP_STORAGE_DIR=/home/data/analyses`
 - App setting (optional): `CORS_ALLOWED_ORIGINS=https://your-other-frontend.example`
   Leave unset when frontend and API use the same App Service domain.
@@ -29,19 +31,10 @@ longer than a normal API request.
 5. Deploy, then check `https://<app-name>.azurewebsites.net/api/health`.
 6. Open `https://<app-name>.azurewebsites.net/` for the website.
 
-If Azure's build process does not install both dependency files automatically,
-configure the deployment build command to run:
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-python -m pip install -r backend/requirements.txt
-```
-
 ## Storage and dataset behavior
 
-Analysis files are written under `/home/data/analyses` on Azure. This requires
-App Service persistent storage to be enabled. This is suitable for a first
+Analysis files are written under `/home/data/analyses` on Azure. `/home` is persistent on the
+built-in Linux Python runtime. This is suitable for a first
 single-instance deployment, but it is not a replacement for Azure Blob Storage
 if the app later scales out or needs durable managed object storage.
 
@@ -59,4 +52,6 @@ available.
   until access control, retention cleanup, and abuse/rate controls are added.
 - Keep one worker on B1 to limit memory pressure. Do not increase workers until
   memory and concurrent-analysis behavior have been load-tested.
+- Requests are cut off after about 4 minutes. One analysis runs at a time;
+  concurrent requests get HTTP 503.
 - Use Azure Application Insights / Log stream to inspect runtime errors.

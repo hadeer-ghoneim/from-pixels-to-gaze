@@ -34,7 +34,7 @@ The research evaluator compares all three spatial variants against the same huma
 python -m venv .venv
 .venv\Scripts\activate
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pip install -r backend\requirements.txt
 ```
 
@@ -112,8 +112,8 @@ Updated notebooks: `03_image_feature_extraction.ipynb`, `04_feature_diagnostics.
 
 ## Azure deployment
 
-For a lean Azure App Service runtime, install `requirements-azure.txt` rather
-than the notebook/development dependencies in the research `requirements.txt`.
+Azure installs only `requirements.txt` (runtime). Use `requirements-dev.txt`
+for tests and notebooks.
 See [`azure-deploy.md`](azure-deploy.md) for the Linux Python 3.12 / B1 setup,
 startup command, persistent storage settings, and operational limitations.
 The frontend and API are served from the same App Service origin.

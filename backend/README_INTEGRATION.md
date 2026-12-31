@@ -7,7 +7,7 @@ This backend now calls the existing `src.image_features` research implementation
 From the project root, with the existing `.venv` activated:
 
 ```powershell
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 pip install -r backend/requirements.txt
 ```
 

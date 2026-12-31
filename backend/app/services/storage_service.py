@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 
 from .. import config
@@ -15,6 +16,16 @@ class LocalStorage:
         if not re.fullmatch(r"[0-9a-f]{32}", analysis_id):
             raise KeyError(analysis_id)
         return self.root / analysis_id
+
+    def prune(self, keep: int) -> None:
+        """Delete the oldest analysis folders so that at most ``keep`` remain."""
+        if not self.root.is_dir():
+            return
+        folders = [p for p in self.root.iterdir()
+                   if p.is_dir() and re.fullmatch(r"[0-9a-f]{32}", p.name)]
+        folders.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in folders[keep:]:
+            shutil.rmtree(old, ignore_errors=True)
 
     def save_file(self, analysis_id: str, name: str, content: bytes) -> None:
         folder = self.folder(analysis_id)

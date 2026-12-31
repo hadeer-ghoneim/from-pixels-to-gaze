@@ -1,3 +1,7 @@
+import logging
+import shutil
+import threading
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pathlib import Path
@@ -11,6 +15,9 @@ from ..services.ground_truth_service import create_ground_truth_overlay
 from ..services.storage_service import LocalStorage, get_storage
 
 router = APIRouter(prefix="/api", tags=["analysis"])
+logger = logging.getLogger(__name__)
+# One analysis at a time: each needs ~700 MB and pyplot is not thread-safe.
+_analysis_lock = threading.Lock()
 
 
 def _load(storage: LocalStorage, analysis_id: str) -> dict:
@@ -22,6 +29,15 @@ def _load(storage: LocalStorage, analysis_id: str) -> dict:
 
 @router.post("/analyze", response_model=AnalysisMetadata)
 def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage)):
+    if not _analysis_lock.acquire(blocking=False):
+        raise HTTPException(503, "Another image is being analyzed. Please try again in a few minutes.")
+    try:
+        return _run_analysis(request, storage)
+    finally:
+        _analysis_lock.release()
+
+
+def _run_analysis(request: AnalyzeRequest, storage: LocalStorage) -> dict:
     record = _load(storage, request.analysis_id)
     folder = storage.folder(record["analysis_id"])
     image = folder / record["stored_image"]
@@ -56,13 +72,19 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
             fixation_map=human_fixation_overlay,
         )
     except Exception as exc:
+        logger.exception("Analysis %s failed", record["analysis_id"])
         record.update(
             status="failed",
             is_placeholder=False,
-            message=f"Analysis failed: {type(exc).__name__}: {exc}",
+            message="Analysis failed. Please try a different image.",
         )
         storage.save(record)
         raise HTTPException(500, record["message"]) from exc
+    finally:
+        # Intermediate arrays are never served; drop them to save disk space.
+        shutil.rmtree(folder / "research_features", ignore_errors=True)
+        for array in folder.glob("*.npy"):
+            array.unlink(missing_ok=True)
     storage.save(record)
     return record
 

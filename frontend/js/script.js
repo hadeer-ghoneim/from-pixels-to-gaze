@@ -1,4 +1,5 @@
-// Same-origin API: works locally and behind the Azure App Service domain.\nconst API = "";
+// Same-origin API: works locally and behind the Azure App Service domain.
+const API = "";
 const FEATURES = {
   luminance: "Luminance", local_contrast: "Local Contrast", gabor: "Gabor",
   gradients: "Gradients", color_opponency: "Color Opponency",
@@ -104,7 +105,7 @@ function select(file) {
 async function request(path, options) {
   let response;
   try { response = await fetch(API + path, options); }
-  catch { throw new Error(`Cannot reach the backend at ${API}. Start it and try again.`); }
+  catch { throw new Error("Cannot reach the server. The analysis may have timed out; please try again."); }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : `Request failed (${response.status}).`);
   return body;

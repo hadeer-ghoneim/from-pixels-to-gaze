@@ -11,5 +11,7 @@ _default_storage = (
     else BACKEND_DIR / "storage" / "analyses"
 )
 STORAGE_DIR = Path(os.getenv("APP_STORAGE_DIR", str(_default_storage)))
+# Oldest analyses beyond this number are deleted (B1 has limited disk).
+MAX_ANALYSES = max(1, int(os.getenv("MAX_ANALYSES", "20")))
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 25_000_000

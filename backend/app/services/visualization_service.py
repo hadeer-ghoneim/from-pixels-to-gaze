@@ -5,6 +5,12 @@ from pathlib import Path
 import numpy as np
 
 
+def _shrink(preview: np.ndarray, max_width: int = 900) -> np.ndarray:
+    """Subsample display previews only; analysis arrays stay full resolution."""
+    step = max(1, -(-preview.shape[1] // max_width))
+    return preview[::step, ::step]
+
+
 def save_feature_preview(feature_map, destination: Path, *, cmap: str = "magma", signed: bool = False) -> None:
     """Render a FeatureMap using robust limits while preserving signed responses."""
     import matplotlib
@@ -32,7 +38,7 @@ def save_feature_preview(feature_map, destination: Path, *, cmap: str = "magma",
         vmin, vmax = (-1.0, 1.0) if signed else (0.0, 1.0)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    plt.imsave(destination, preview, cmap=cmap, vmin=vmin, vmax=vmax)
+    plt.imsave(destination, _shrink(preview), cmap=cmap, vmin=vmin, vmax=vmax)
 
 
 def save_array_preview(values: np.ndarray, destination: Path, *, cmap: str = "gray", signed: bool = False) -> None:
@@ -58,4 +64,4 @@ def save_array_preview(values: np.ndarray, destination: Path, *, cmap: str = "gr
         bounds = (-1.0, 1.0) if signed else (0.0, 1.0)
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    plt.imsave(destination, preview, cmap=cmap, vmin=bounds[0], vmax=bounds[1])
+    plt.imsave(destination, _shrink(preview), cmap=cmap, vmin=bounds[0], vmax=bounds[1])

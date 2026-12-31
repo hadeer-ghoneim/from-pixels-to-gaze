@@ -55,6 +55,7 @@ def upload(file: UploadFile = File(...), storage: LocalStorage = Depends(get_sto
         feature_maps={key: None for key in FEATURE_FAMILIES},
         created_at=datetime.now(timezone.utc).isoformat(),
     ).model_dump()
+    storage.prune(config.MAX_ANALYSES - 1)
     storage.save_file(record["analysis_id"], record["stored_image"], data)
     storage.save(record)
     return record
