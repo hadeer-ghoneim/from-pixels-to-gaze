@@ -41,12 +41,13 @@ function render(result) {
   const saliencyCards = [
     card("Combined feature + center-prior saliency", url(result?.saliency_map), empty),
     ...Object.entries(result?.additional_maps || {})
-      .filter(([title]) => title === "Feature-only saliency (no center prior)" || title === "Gaussian center prior")
+      .filter(([title]) => title === "Feature-only saliency (no center prior)")
       .map(([title, filename]) => card(title, url(filename), empty)),
   ];
   $("saliency").replaceChildren(...saliencyCards);
-  const details = Object.entries(result?.additional_maps || {}).map(
-    ([title, filename]) => card(title, url(filename), empty));
+  const details = Object.entries(result?.additional_maps || {})
+    .filter(([title]) => title !== "Gaussian center prior")
+    .map(([title, filename]) => card(title, url(filename), empty));
   $("details").replaceChildren(...details);
   const variants = result?.virtual_gaze_variants || {};
   const variantEntries = Object.entries(variants);

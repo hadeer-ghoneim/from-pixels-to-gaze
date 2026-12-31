@@ -13,6 +13,12 @@ from src.image_features.feature_config import FeatureConfig
 from src.image_features.feature_maps import FeatureStore
 
 CENTER_WEIGHT = 0.15
+VARIANT_COUNTS = {
+    "feature_only": 12,
+    "center_only": 4,
+    "combined_feature_center": 16,
+}
+CENTER_ONLY_NMS_RADIUS_FRACTION = 0.16
 VARIANTS = {
     "feature_only": "Feature-only (no center prior)",
     "center_only": "Center prior only",
@@ -86,8 +92,8 @@ def _draw_scanpath(base: Image.Image, records: list[dict], destination: Path) ->
     overlay.save(destination, format="PNG")
 
 
-def create_virtual_gaze(image_path: Path, output_dir: Path, saliency_array_path: Path, *, count: int = 8) -> dict:
-    """Create three scanpaths; center bias changes spatial ranking, not dwell heuristic."""
+def create_virtual_gaze(image_path: Path, output_dir: Path, saliency_array_path: Path) -> dict:
+    """Create 12/4/16-point scanpaths; center bias changes spatial selection, not dwell."""
     output_dir = Path(output_dir)
     combined = np.load(saliency_array_path).astype(np.float32)
     feature_only_path = output_dir / "feature_only_saliency_raw.npy"
@@ -107,16 +113,26 @@ def create_virtual_gaze(image_path: Path, output_dir: Path, saliency_array_path:
     variants: dict[str, dict] = {}
     for variant, saliency in maps.items():
         records = generate_feature_driven_scanpath(
-            saliency, width, height, count=count, feature_maps=duration_features,
+            saliency, width, height, count=VARIANT_COUNTS[variant],
+            feature_maps=duration_features,
             # Hold dwell-time estimation independent of center-prior strength.
             duration_saliency_map=feature_only,
+            candidate_mode="dense" if variant == "center_only" else "local_maxima",
+            nms_radius_fraction=(
+                CENTER_ONLY_NMS_RADIUS_FRACTION if variant == "center_only" else 0.055
+            ),
         )
         filename = f"virtual_gaze_scanpath_{variant}.png"
         _draw_scanpath(base, records, output_dir / filename)
         variants[variant] = {"label": VARIANTS[variant], "map": filename, "fixations": records}
 
     payload = {
-        "method": "three fixed saliency ablations: feature-only, center-only, and combined (85% feature + 15% Gaussian center prior)",
+        "method": (
+            "feature-only 12 points, center-only 4 Gaussian-prior samples, "
+            "combined 16 points (85% feature + 15% Gaussian center prior)"
+        ),
+        "target_fixations_by_variant": VARIANT_COUNTS,
+        "center_only_nms_radius_fraction": CENTER_ONLY_NMS_RADIUS_FRACTION,
         "center_prior": {"type": "Gaussian spatial prior", "center_weight": CENTER_WEIGHT,
                          "sigma_fraction_of_half_diagonal": 0.25, "learned_from_human_fixations": False},
         "duration_method": "same fixed feature-driven relative dwell-time heuristic across all spatial variants; center prior does not enter duration estimation",

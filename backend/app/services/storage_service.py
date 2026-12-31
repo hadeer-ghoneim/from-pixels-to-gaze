@@ -48,6 +48,11 @@ class LocalStorage:
             record.get("fixation_map"),
             *record.get("feature_maps", {}).values(),
             *record.get("additional_maps", {}).values(),
+            *(
+                variant.get("map")
+                for variant in record.get("virtual_gaze_variants", {}).values()
+                if isinstance(variant, dict)
+            ),
         }
         safe_name = Path(name).name
         if name != safe_name or safe_name not in allowed:

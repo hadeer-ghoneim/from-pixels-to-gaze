@@ -30,11 +30,10 @@ def analyze(request: AnalyzeRequest, storage: LocalStorage = Depends(get_storage
         feature_maps = extract_feature_maps(research_image, folder)
         saliency, version = predict_saliency(research_image, folder)
         virtual_gaze = create_virtual_gaze(
-            research_image, folder, folder / "integrated_saliency_raw.npy", count=8
+            research_image, folder, folder / "integrated_saliency_raw.npy"
         )
         additional_maps = extract_detailed_visualizations(research_image, folder)
         additional_maps["Feature-only saliency (no center prior)"] = "feature_only_saliency.png"
-        additional_maps["Gaussian center prior"] = "gaussian_center_prior.png"
         human_fixation_overlay = create_ground_truth_overlay(
             image, record["original_filename"], folder,
             project_root=Path(__file__).resolve().parents[3],

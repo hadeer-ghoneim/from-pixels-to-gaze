@@ -46,6 +46,12 @@ MAP_VARIANTS = {
     "combined_feature_center": "combined_feature_center",
 }
 CENTER_WEIGHT = 0.15
+VARIANT_COUNTS = {
+    "feature_only": 12,
+    "center_only": 4,
+    "combined_feature_center": 16,
+}
+CENTER_ONLY_NMS_RADIUS_FRACTION = 0.16
 FEATURE_DIR = PROJECT_ROOT / "outputs/image_features"
 RANDOM_SEED = 20261230
 CONDITION = "freeview"
@@ -278,10 +284,17 @@ def main() -> None:
                 saliency_map=saliency,
                 image_width=image_width,
                 image_height=image_height,
-                count=8,
+                count=VARIANT_COUNTS[variant],
                 feature_maps=feature_fields,
                 # Dwell heuristic is held constant across spatial-prior ablations.
                 duration_saliency_map=maps["feature_only"],
+                # The Gaussian prior is unimodal, so sample its dense ranked
+                # field with stronger spatial suppression instead of peak finding.
+                candidate_mode="dense" if variant == "center_only" else "local_maxima",
+                nms_radius_fraction=(
+                    CENTER_ONLY_NMS_RADIUS_FRACTION
+                    if variant == "center_only" else 0.055
+                ),
             )
             virtual_by_variant[variant][image_id] = {
                 "path": virtual_path, "width": image_width, "height": image_height,
@@ -292,7 +305,12 @@ def main() -> None:
                 "image_id": image_id, "model_variant": variant, "split": image_split,
                 "map_path": display_path(map_path),
                 "map_key": MAP_VARIANTS[variant], "map_shape": f"{saliency.shape[0]}x{saliency.shape[1]}",
+                "target_virtual_fixations": VARIANT_COUNTS[variant],
                 "virtual_fixations": len(virtual_path),
+                "candidate_mode": "dense" if variant == "center_only" else "local_maxima_with_dense_fallback",
+                "nms_radius_fraction": (
+                    CENTER_ONLY_NMS_RADIUS_FRACTION if variant == "center_only" else 0.055
+                ),
                 "virtual_total_estimated_duration_ms": float(sum(p["estimated_duration_ms"] for p in virtual_path)),
                 "duration_method": "same feature-only dwell heuristic across spatial-prior variants; not fitted to human T",
                 "duration_feature_fields": ";".join(sorted(feature_fields)),
@@ -398,7 +416,13 @@ def main() -> None:
         "train_human_trials": sum(t["split"] == "train" for t in human_trials),
         "valid_human_trials_split": sum(t["split"] == "valid" for t in human_trials),
         "human_human_pairs": len(hh_df),
-        "virtual_scanpath_method": "three fixed saliency variants, each ranked by local maxima with non-maximum suppression",
+        "virtual_scanpath_method": (
+            "feature-only: 12 ranked local maxima with dense-map fallback; "
+            "center-only: 4 dense Gaussian-prior samples with stronger NMS; "
+            "combined: 16 ranked local maxima with dense-map fallback"
+        ),
+        "target_virtual_fixations_by_variant": VARIANT_COUNTS,
+        "center_only_nms_radius_fraction": CENTER_ONLY_NMS_RADIUS_FRACTION,
         "virtual_duration_method": "fixed feature-driven relative dwell-time heuristic; no human fixation labels used",
         "duration_bounds_ms": [180.0, 500.0],
         "duration_feature_sources": {

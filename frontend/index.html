@@ -90,11 +90,11 @@
     <section id="virtualGazeSection" class="results-section virtual-gaze-section" hidden aria-labelledby="virtual-gaze-title">
       <div class="section-heading">
         <div><p class="kicker">👁 05 / FEATURE-DRIVEN VIRTUAL GAZE</p><h2 id="virtual-gaze-title">Virtual scanpath ablation</h2></div>
-        <p class="section-note">Compare three spatial-selection variants<br>not measured human gaze</p>
+        <p class="section-note">Feature-only: 12 · Center-only: 4 · Combined: 16<br>not measured human gaze</p>
       </div>
       <div id="virtualGazeVisual" class="wide"></div>
       <div id="virtualGazeStats" class="gaze-stats"></div>
-      <p id="virtualGazeNote" class="gaze-disclaimer">Research note: compare feature-only, center-only, and combined ranked paths. The center prior changes spatial peak selection only; all variants use the same feature-only dwell-time heuristic. Durations are estimates, not measured or validated human fixation durations.</p>
+      <p id="virtualGazeNote" class="gaze-disclaimer">Research note: Feature-only selects 12 points, Center-only selects 4 Gaussian-prior samples, and Combined selects 16 points. The center prior changes spatial selection only; all variants use the same feature-only dwell-time heuristic. Durations are estimates, not measured or validated human fixation durations.</p>
     </section>
 
     <section id="fixationSection" class="results-section" hidden aria-labelledby="fixation-title">

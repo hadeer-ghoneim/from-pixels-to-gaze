@@ -193,8 +193,14 @@ def generate_feature_driven_scanpath(
     min_duration_ms: float = DURATION_MIN_MS,
     max_duration_ms: float = DURATION_MAX_MS,
     component_weights: Mapping[str, float] | None = None,
+    candidate_mode: str = "local_maxima",
 ) -> list[dict]:
-    """Rank local saliency maxima with NMS and attach feature-based dwell estimates."""
+    """Select spatially separated points and attach feature-based dwell estimates.
+
+    ``local_maxima`` prioritizes distinct saliency peaks. ``dense`` ranks all
+    map locations and applies NMS, which is appropriate for a smooth unimodal
+    spatial prior such as a Gaussian center-bias map.
+    """
     sal = np.asarray(saliency_map, dtype=np.float32)
     if sal.ndim != 2 or not np.isfinite(sal).any():
         raise ValueError("saliency_map must be a finite 2-D array")
@@ -208,18 +214,45 @@ def generate_feature_driven_scanpath(
     window = 2 * radius + 1
     if not np.any(smooth > 0.05):
         raise ValueError("Integrated saliency map has no meaningful positive peaks")
-    local_max = maximum_filter(smooth_raw, size=window, mode="nearest")
-    tolerance = max(float(np.nanmax(np.abs(smooth_raw))) * 1e-7, 1e-12)
-    candidate_mask = (smooth_raw >= local_max - tolerance) & (smooth > 0.05)
-    candidates = np.flatnonzero(candidate_mask)
-    order = candidates[np.argsort(smooth_raw.ravel()[candidates])[::-1]]
+    if candidate_mode not in {"local_maxima", "dense"}:
+        raise ValueError("candidate_mode must be 'local_maxima' or 'dense'")
+
+    flat_values = smooth_raw.ravel()
+    if candidate_mode == "local_maxima":
+        local_max = maximum_filter(smooth_raw, size=window, mode="nearest")
+        tolerance = max(float(np.nanmax(np.abs(smooth_raw))) * 1e-7, 1e-12)
+        candidate_mask = (smooth_raw >= local_max - tolerance) & (smooth > 0.05)
+        candidates = np.flatnonzero(candidate_mask)
+    else:
+        # A Gaussian spatial prior has one local maximum by construction.
+        # Dense ranking plus NMS yields multiple distinct samples from its
+        # high-probability central region without inventing extra local peaks.
+        candidates = np.flatnonzero(smooth > 0.0)
+
+    order = candidates[np.argsort(flat_values[candidates], kind="stable")[::-1]]
 
     selected_grid: list[tuple[int, int, float]] = []
-    min_distance2 = float(radius * radius)
-    for flat in order:
-        y, x = np.unravel_index(int(flat), smooth.shape)
-        if all((x - sx) ** 2 + (y - sy) ** 2 >= min_distance2 for sx, sy, _ in selected_grid):
-            selected_grid.append((int(x), int(y), float(smooth[y, x])))
+
+    def add_candidates(candidate_order: np.ndarray, min_distance: float) -> None:
+        min_distance2 = float(min_distance * min_distance)
+        for flat in candidate_order:
+            y, x = np.unravel_index(int(flat), smooth.shape)
+            if all((x - sx) ** 2 + (y - sy) ** 2 >= min_distance2
+                   for sx, sy, _ in selected_grid):
+                selected_grid.append((int(x), int(y), float(smooth[y, x])))
+                if len(selected_grid) >= count:
+                    return
+
+    add_candidates(order, radius)
+
+    # Some maps contain fewer distinct local maxima than the requested
+    # scanpath length. Fill remaining slots from the ranked map, gradually
+    # relaxing NMS rather than silently returning an unexpectedly short path.
+    if len(selected_grid) < count and candidate_mode == "local_maxima":
+        dense_order = np.flatnonzero(smooth > 0.0)
+        dense_order = dense_order[np.argsort(flat_values[dense_order], kind="stable")[::-1]]
+        for relaxed_radius in (max(1.0, radius * 0.65), max(1.0, radius * 0.4), 1.0, 0.0):
+            add_candidates(dense_order, relaxed_radius)
             if len(selected_grid) >= count:
                 break
     points_xy = [

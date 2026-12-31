@@ -160,10 +160,15 @@ def test_virtual_gaze_backend_builds_three_center_prior_variants(tmp_path, monke
     monkeypatch.setattr(virtual_gaze_service, "_load_duration_feature_maps", lambda *args: {})
 
     result = virtual_gaze_service.create_virtual_gaze(
-        image_path, output, output / "integrated_saliency_raw.npy", count=3
+        image_path, output, output / "integrated_saliency_raw.npy"
     )
     assert set(result["virtual_gaze_variants"]) == {"feature_only", "center_only", "combined_feature_center"}
-    for variant in result["virtual_gaze_variants"].values():
+    expected_counts = {
+        "feature_only": 12,
+        "center_only": 4,
+        "combined_feature_center": 16,
+    }
+    for name, variant in result["virtual_gaze_variants"].items():
         assert (output / variant["map"]).is_file()
-        assert variant["fixations"]
+        assert len(variant["fixations"]) == expected_counts[name]
     assert result["virtual_gaze_map"] == result["virtual_gaze_variants"]["combined_feature_center"]["map"]

@@ -55,7 +55,18 @@ def test_evaluation_script_compares_all_three_center_prior_variants(tmp_path, mo
     assert len(trials) == 9
     assert len(summary) == 3
     assert len(generated) == 3
+    generated_counts = generated.set_index("model_variant")["virtual_fixations"].to_dict()
+    assert generated_counts == {
+        "feature_only": 12,
+        "center_only": 4,
+        "combined_feature_center": 16,
+    }
     assert (output_root / "virtual_scanpaths_by_variant.json").is_file()
     metadata = json.loads((output_root / "run_metadata.json").read_text(encoding="utf-8"))
     assert metadata["center_prior"]["learned_from_human_fixations"] is False
     assert "same feature-only duration heuristic" in metadata["ablation_design"]
+    assert metadata["target_virtual_fixations_by_variant"] == {
+        "feature_only": 12,
+        "center_only": 4,
+        "combined_feature_center": 16,
+    }

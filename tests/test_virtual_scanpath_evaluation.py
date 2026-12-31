@@ -112,12 +112,26 @@ def test_duration_estimator_accepts_valid_sensitivity_weights():
         )
 
 
-def test_single_virtual_fixation_gets_neutral_midrange_duration_estimate():
+def test_single_peak_map_uses_dense_fallback_to_reach_requested_count():
     saliency = np.zeros((20, 20), dtype=float)
     saliency[10, 10] = 1.0
     points = generate_feature_driven_scanpath(saliency, 200, 200, count=8)
-    assert len(points) == 1
-    assert points[0]["estimated_duration_ms"] == pytest.approx(340.0)
+    assert len(points) == 8
+    assert all(180 <= point["estimated_duration_ms"] <= 500 for point in points)
+
+
+def test_dense_gaussian_prior_generates_four_separated_points():
+    yy, xx = np.mgrid[0:66, 0:105]
+    center = np.exp(-(((xx - 52) ** 2 + (yy - 32.5) ** 2) / (2 * 15.0 ** 2)))
+    points = generate_feature_driven_scanpath(
+        center, 1050, 660, count=4, candidate_mode="dense",
+        nms_radius_fraction=0.16, duration_saliency_map=center,
+    )
+    assert len(points) == 4
+    coords = np.asarray([[p["map_x"], p["map_y"]] for p in points], dtype=float)
+    distances = np.linalg.norm(coords[:, None, :] - coords[None, :, :], axis=2)
+    distances += np.eye(len(coords)) * 1e6
+    assert float(distances.min()) >= round(66 * 0.16)
 
 
 def test_center_prior_changes_spatial_ranking_without_changing_dwell_field():
