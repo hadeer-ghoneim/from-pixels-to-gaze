@@ -1,3 +1,4 @@
+
 from pydantic import BaseModel, Field
 
 
@@ -27,3 +28,8 @@ class AnalysisMetadata(BaseModel):
     ground_truth_available: bool = False
     fixation_map: str | None = None
     created_at: str
+    started_at: str | None = None
+    stage_started_at: str | None = None
+    updated_at: str | None = None
+    completed_at: str | None = None
+    failed_at: str | None = None
