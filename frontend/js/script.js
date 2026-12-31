@@ -1,4 +1,4 @@
-const API = "http://127.0.0.1:8000";
+// Same-origin API: works locally and behind the Azure App Service domain.\nconst API = "";
 const FEATURES = {
   luminance: "Luminance", local_contrast: "Local Contrast", gabor: "Gabor",
   gradients: "Gradients", color_opponency: "Color Opponency",

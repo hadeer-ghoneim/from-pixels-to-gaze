@@ -108,3 +108,12 @@ The research notebooks now document and visualize the same three-way spatial abl
 The center prior is not a ninth image-feature family. It is applied after equal-weight feature integration and participates in the final saliency map used for virtual spatial peak selection and ranking. In all three scanpath variants, the relative dwell-time heuristic receives the same feature-only map, isolating the center-prior effect to spatial selection. The notebooks use no fixation data to construct feature maps or tune the prior weight.
 
 Updated notebooks: `03_image_feature_extraction.ipynb`, `04_feature_diagnostics.ipynb`, `05_feature_visualization.ipynb`, and `06_fixation_vs_control_analysis.ipynb`.
+
+
+## Azure deployment
+
+For a lean Azure App Service runtime, install `requirements-azure.txt` rather
+than the notebook/development dependencies in the research `requirements.txt`.
+See [`azure-deploy.md`](azure-deploy.md) for the Linux Python 3.12 / B1 setup,
+startup command, persistent storage settings, and operational limitations.
+The frontend and API are served from the same App Service origin.

@@ -26,7 +26,10 @@ def image_bytes(fmt="PNG"):
 
 def test_health_and_info(client):
     assert client.get("/api/health").json() == {"status": "ok"}
-    assert client.get("/").json()["research_model_connected"] is True
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "From Pixels" in home.text
+    assert client.get("/api").json()["research_model_connected"] is True
 
 
 @pytest.mark.parametrize("name,fmt,mime", [("a.png", "PNG", "image/png"), ("a.jpg", "JPEG", "image/jpeg")])
